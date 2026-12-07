@@ -1,6 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
-from typing import Literal
+from typing import Literal, Optional
 from ..services.range_service import RangeService
 from ..services.energy_service import EnergyService
 from ..services.regen_service import RegenService
@@ -16,7 +16,10 @@ class RangePredictRequest(BaseModel):
     elevation_factor: float = Field(1.0, ge=0.8, le=2.0)
     speed_factor: float = Field(1.0, ge=0.8, le=1.8)
     ac_factor: float = Field(1.08, ge=1.0, le=1.4)
-    safety_reserve_percent: float = Field(18.0, ge=5.0, le=40.0)
+    safety_reserve_percent: float = Field(18.0, ge=5.0, le=50.0)
+    temperature_c: Optional[float] = Field(None, ge=-40, le=65)
+    elevation_loss_m: float = Field(0.0, ge=0, le=5000)
+    regen_level: Literal["off", "low", "standard", "high"] = "standard"
 
 class EnergyPredictRequest(BaseModel):
     distance_km: float = Field(142.0, gt=0)
@@ -56,17 +59,23 @@ class RegenAnalyzeRequest(BaseModel):
 
 @router.post("/range/predict")
 def predict_range(payload: RangePredictRequest):
-    return RangeService.estimate_range(
-        battery_capacity_kwh=payload.battery_capacity_kwh,
-        current_soc_percent=payload.current_soc_percent,
-        vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
-        traffic_factor=payload.traffic_factor,
-        weather_factor=payload.weather_factor,
-        elevation_factor=payload.elevation_factor,
-        speed_factor=payload.speed_factor,
-        ac_factor=payload.ac_factor,
-        safety_reserve_percent=payload.safety_reserve_percent
-    )
+    try:
+        return RangeService.estimate_range(
+            battery_capacity_kwh=payload.battery_capacity_kwh,
+            current_soc_percent=payload.current_soc_percent,
+            vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
+            traffic_factor=payload.traffic_factor,
+            weather_factor=payload.weather_factor,
+            elevation_factor=payload.elevation_factor,
+            speed_factor=payload.speed_factor,
+            ac_factor=payload.ac_factor,
+            safety_reserve_percent=payload.safety_reserve_percent,
+            temperature_c=payload.temperature_c,
+            elevation_loss_m=payload.elevation_loss_m,
+            regen_level=payload.regen_level
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.post("/energy/predict")
 def predict_energy(payload: EnergyPredictRequest):
