@@ -75,6 +75,150 @@ class DrivingBehaviourService:
                     raise ValueError("All speed_samples_kmh values must be between 0 and 220.")
 
     @staticmethod
+    def _build_recommendations(
+        mode_norm: str,
+        speed_source: str,
+        computed_avg: float,
+        aero_penalty_pct: float,
+        speed_std: float,
+        speed_consistency_percent: float,
+        harsh_acceleration_events_per_100km: float,
+        accel_energy_penalty_pct: float,
+        harsh_braking_events_per_100km: float,
+        regen_utilization_percent: float,
+        idle_time_percent: float,
+        current_soc_percent: float,
+        temperature_c: Optional[float],
+        temp_note: str,
+        weather_factor: float,
+        road_condition: str,
+        soh_percent: float,
+        efficiency_score: float,
+        safety_reserve_percent: float,
+    ) -> List[Dict[str, str]]:
+        recommendations: List[Dict[str, str]] = []
+
+        if harsh_acceleration_events_per_100km > 5.0:
+            recommendations.append({
+                "id": "reduce_sudden_acceleration",
+                "title": "Reduce sudden acceleration",
+                "priority": "HIGH" if harsh_acceleration_events_per_100km >= 10.0 else "MEDIUM",
+                "reason": (
+                    f"{harsh_acceleration_events_per_100km:.1f} harsh acceleration events/100 km elevate peak inverter and pack current draw."
+                ),
+                "expected_benefit": (
+                    f"Smoother throttle modulation directly mitigates the modeled {accel_energy_penalty_pct:.1f}% acceleration energy penalty."
+                ),
+                "supporting_input": f"harsh_acceleration_events_per_100km = {harsh_acceleration_events_per_100km:.1f}",
+                "data_source": f"driving_profile ({mode_norm})",
+            })
+
+        if computed_avg > 82.0:
+            recommendations.append({
+                "id": "avoid_high_speed_driving",
+                "title": "Avoid unnecessary high-speed driving",
+                "priority": "HIGH" if computed_avg >= 100.0 else "MEDIUM",
+                "reason": (
+                    f"Average speed of {computed_avg:.1f} km/h exceeds the 55–75 km/h EV efficiency band and increases aerodynamic drag."
+                ),
+                "expected_benefit": (
+                    f"Reducing cruise speed toward 70–75 km/h avoids the modeled {aero_penalty_pct:.1f}% highway aerodynamic drag penalty."
+                ),
+                "supporting_input": f"avg_speed_kmh = {computed_avg:.1f} km/h",
+                "data_source": speed_source,
+            })
+
+        if speed_std > 16.0:
+            recommendations.append({
+                "id": "maintain_consistent_speed",
+                "title": "Maintain consistent cruising speed",
+                "priority": "MEDIUM",
+                "reason": (
+                    f"Speed variability is ±{speed_std:.1f} km/h (consistency {speed_consistency_percent:.1f}%), increasing repeated re-acceleration losses."
+                ),
+                "expected_benefit": "Steadier highway pacing stabilizes instantaneous Wh/km consumption and lowers thermal cycling.",
+                "supporting_input": f"speed_variability_kmh = {speed_std:.1f} km/h",
+                "data_source": speed_source,
+            })
+
+        if regen_utilization_percent < 60.0 or harsh_braking_events_per_100km > 4.0:
+            recommendations.append({
+                "id": "use_regen_appropriately",
+                "title": "Use regenerative braking appropriately",
+                "priority": "HIGH" if (regen_utilization_percent < 40.0 or harsh_braking_events_per_100km >= 8.0) else "MEDIUM",
+                "reason": (
+                    f"Regenerative utilization is {regen_utilization_percent:.0f}% with {harsh_braking_events_per_100km:.1f} harsh braking events/100 km."
+                ),
+                "expected_benefit": "Earlier lift-off deceleration recovers kinetic energy back into the pack instead of wasting it as friction brake heat.",
+                "supporting_input": (
+                    f"regen_utilization_percent = {regen_utilization_percent:.0f}%, "
+                    f"harsh_braking_events_per_100km = {harsh_braking_events_per_100km:.1f}"
+                ),
+                "data_source": f"driving_profile ({mode_norm})",
+            })
+        elif current_soc_percent >= 90.0:
+            recommendations.append({
+                "id": "high_soc_regen_awareness",
+                "title": "Plan for tapered regen at high SOC",
+                "priority": "LOW",
+                "reason": f"Current battery SOC is {current_soc_percent:.0f}%, where BMS limits regenerative charging acceptance.",
+                "expected_benefit": "Expect longer coasting distances on early descents until SOC drops below 85%.",
+                "supporting_input": f"current_soc_percent = {current_soc_percent:.0f}%",
+                "data_source": "vehicle_soc_state",
+            })
+
+        if temperature_c is not None and (temperature_c >= 38.0 or temperature_c <= 8.0):
+            recommendations.append({
+                "id": "consider_battery_temperature",
+                "title": "Consider battery temperature impact",
+                "priority": "HIGH" if (temperature_c >= 42.0 or temperature_c <= 2.0) else "MEDIUM",
+                "reason": temp_note,
+                "expected_benefit": "Pre-conditioning cabin temperature while plugged in helps protect usable driving range and pack longevity.",
+                "supporting_input": f"temperature_c = {temperature_c:.1f}°C (SOH {soh_percent:.1f}%)",
+                "data_source": "ambient_temperature_and_soh",
+            })
+
+        road_norm = (road_condition or "good").lower().strip()
+        if weather_factor >= 1.12 or road_norm in {"poor", "slippery", "waterlogged"}:
+            recommendations.append({
+                "id": "reconsider_route_severe_weather",
+                "title": "Reconsider route during severe weather",
+                "priority": "HIGH",
+                "reason": (
+                    f"Adverse conditions (weather_factor={weather_factor:.2f}, road_condition={road_norm}) elevate rolling resistance, drag, and traction risk."
+                ),
+                "expected_benefit": (
+                    f"Selecting the safest route corridor and respecting your {safety_reserve_percent:.0f}% reserve mitigates weather-induced stranding risk."
+                ),
+                "supporting_input": f"weather_factor = {weather_factor:.2f}, road_condition = {road_norm}",
+                "data_source": "weather_and_road_context",
+            })
+
+        if idle_time_percent > 15.0:
+            recommendations.append({
+                "id": "reduce_idle_auxiliary_draw",
+                "title": "Reduce stationary idle auxiliary draw",
+                "priority": "LOW",
+                "reason": f"Stationary idle/auxiliary share is {idle_time_percent:.0f}% of trip duration.",
+                "expected_benefit": "Limiting parked HVAC run time preserves available kWh for traction distance.",
+                "supporting_input": f"idle_time_percent = {idle_time_percent:.0f}%",
+                "data_source": f"driving_profile ({mode_norm})",
+            })
+
+        if not recommendations:
+            recommendations.append({
+                "id": "maintain_optimal_profile",
+                "title": "Maintain efficient driving habits",
+                "priority": "LOW",
+                "reason": f"Efficiency score is {efficiency_score:.1f}/100 with smooth acceleration, stable speed, and effective regen.",
+                "expected_benefit": "Sustaining these inputs preserves projected Wh/km efficiency and reserve margin.",
+                "supporting_input": f"efficiency_score = {efficiency_score:.1f}/100",
+                "data_source": f"driving_profile ({mode_norm})",
+            })
+
+        return recommendations
+
+    @staticmethod
     def analyze_behaviour(
         vehicle_id: str = "v-nexon-ev-max",
         battery_capacity_kwh: float = 40.5,
@@ -247,32 +391,28 @@ class DrivingBehaviourService:
                 f"Elevated stationary idle/auxiliary load ({idle_time_percent:.0f}% of trip time)"
             )
 
-        # Coaching insights grounded in observed metrics
-        insights: List[str] = []
-        if computed_avg > 82.0:
-            insights.append(
-                f"Average cruising speed ({computed_avg:.0f} km/h) adds ~{aero_penalty_pct:.1f}% aerodynamic drag penalty. Cruising near 70–75 km/h maximizes highway range."
-            )
-        if harsh_acceleration_events_per_100km > 5.0:
-            insights.append(
-                f"{harsh_acceleration_events_per_100km:.0f} rapid acceleration events/100 km detected. Progressive throttle modulation can recover ~{accel_energy_penalty_pct:.1f}% battery energy."
-            )
-        if regen_utilization_percent < 60.0 or harsh_braking_events_per_100km > 4.0:
-            insights.append(
-                f"Regenerative braking utilization is {regen_utilization_percent:.0f}%. Anticipating stops earlier shifts energy back into the pack instead of friction pads."
-            )
-        if speed_std > 16.0:
-            insights.append(
-                f"High speed variability (±{speed_std:.1f} km/h) reduces drivetrain efficiency. Enabling cruise control on open expressways stabilizes Wh/km draw."
-            )
-        if idle_time_percent > 15.0:
-            insights.append(
-                f"Stationary idle time is {idle_time_percent:.0f}%. Pre-conditioning while plugged in reduces cabin HVAC drain at traffic halts."
-            )
-        if not insights:
-            insights.append(
-                "Driving behaviour is highly consistent with optimal throttle, cruise speed, and regenerative braking capture."
-            )
+        recommendations = DrivingBehaviourService._build_recommendations(
+            mode_norm=mode_norm,
+            speed_source=speed_source,
+            computed_avg=computed_avg,
+            aero_penalty_pct=aero_penalty_pct,
+            speed_std=speed_std,
+            speed_consistency_percent=speed_consistency_percent,
+            harsh_acceleration_events_per_100km=harsh_acceleration_events_per_100km,
+            accel_energy_penalty_pct=accel_energy_penalty_pct,
+            harsh_braking_events_per_100km=harsh_braking_events_per_100km,
+            regen_utilization_percent=regen_utilization_percent,
+            idle_time_percent=idle_time_percent,
+            current_soc_percent=current_soc_percent,
+            temperature_c=temperature_c,
+            temp_note=baseline_range["temperature_impact"]["note"],
+            weather_factor=weather_factor,
+            road_condition=road_condition,
+            soh_percent=soh_percent,
+            efficiency_score=efficiency_score,
+            safety_reserve_percent=safety_reserve_percent,
+        )
+        insights: List[str] = [f"{rec['title']}: {rec['reason']} {rec['expected_benefit']}" for rec in recommendations]
 
         if not is_simulated:
             notice = "Live vehicle OBD/telematics stream active with measured driving samples."
@@ -361,5 +501,6 @@ class DrivingBehaviourService:
                 "range_explanation": baseline_range["range_explanation"],
                 "impact_breakdown": baseline_range["impact_breakdown"],
             },
+            "recommendations": recommendations,
             "insights": insights,
         }
