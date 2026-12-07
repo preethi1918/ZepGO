@@ -10,6 +10,7 @@ import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
+import { RegenEnergyPanel } from '../components/intelligence/RegenEnergyPanel';
 import type { Vehicle } from '../types';
 
 export const EnergyPredictionPage: React.FC = () => {
@@ -312,6 +313,23 @@ export const EnergyPredictionPage: React.FC = () => {
             </Card>
           </div>
         </div>
+
+        {/* Regenerative Braking Intelligence Section */}
+        <RegenEnergyPanel
+          distanceKm={distanceKm}
+          currentSoc={currentSoc}
+          batteryCapacityKwh={vehicle.batteryCapacity || 40.5}
+          vehicleEfficiencyKmKwh={
+            vehicle.batteryCapacity && vehicle.efficiency
+              ? Number((1000 / vehicle.efficiency).toFixed(2))
+              : 6.8
+          }
+          avgSpeedKmh={avgSpeedKmh}
+          trafficFactor={trafficFactor}
+          tempCelsius={tempCelsius}
+          elevationGainM={elevationGainM}
+          acActive={acActive}
+        />
       </div>
     </AppLayout>
   );

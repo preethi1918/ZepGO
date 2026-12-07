@@ -881,6 +881,46 @@ export const HomePage: React.FC = () => {
               </div>
             </div>
 
+            {/* ADVANCED AI INTELLIGENCE SHORTCUTS */}
+            <Card variant="solid" className="p-5 bg-white border-slate-200 shadow-xs space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div>
+                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
+                    NEW AI INTELLIGENCE MODULES
+                  </span>
+                  <h3 className="text-sm font-black text-slate-900">
+                    Explore Deep Battery, Regen, Diagnostics, Hazard & Driving Insights
+                  </h3>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <button
+                  type="button"
+                  onClick={() => navigate('/energy-prediction')}
+                  className="p-3.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 text-left transition-all cursor-pointer"
+                >
+                  <span className="font-extrabold text-emerald-900 block">Regenerative Braking AI</span>
+                  <span className="text-[11px] text-emerald-700">Downhill & deceleration energy recovery + arrival SOC impact →</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/risk-analysis')}
+                  className="p-3.5 rounded-xl bg-amber-50/70 hover:bg-amber-100 border border-amber-200 text-left transition-all cursor-pointer"
+                >
+                  <span className="font-extrabold text-amber-900 block">Maintenance & Weather Hazards</span>
+                  <span className="text-[11px] text-amber-800">Isolation Forest diagnostics, rainfall & flood-zone alerts →</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigate('/analytics')}
+                  className="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition-all cursor-pointer"
+                >
+                  <span className="font-extrabold text-blue-900 block">Battery SOH & Driving Behaviour</span>
+                  <span className="text-[11px] text-blue-700">5-year degradation forecast & personalized efficiency score →</span>
+                </button>
+              </div>
+            </Card>
+
             {/* 11 CORE FEATURE CARDS */}
             <FeatureCard />
           </div>

@@ -7,6 +7,8 @@ import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
+import { WeatherHazardPanel } from '../components/intelligence/WeatherHazardPanel';
+import { VehicleDiagnosticsPanel } from '../components/intelligence/VehicleDiagnosticsPanel';
 
 export const RiskAnalysisPage: React.FC = () => {
   const [trafficLevel] = useState<'normal' | 'heavy'>('heavy');
@@ -196,6 +198,12 @@ export const RiskAnalysisPage: React.FC = () => {
             </div>
           </div>
         </Card>
+
+        {/* Weather & Road Hazard Intelligence */}
+        <WeatherHazardPanel />
+
+        {/* Predictive Vehicle Maintenance & Diagnostics */}
+        <VehicleDiagnosticsPanel />
       </div>
     </AppLayout>
   );

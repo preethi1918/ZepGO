@@ -5,10 +5,8 @@ import {
   Zap,
   Leaf,
   DollarSign,
-  BatteryCharging,
   Gauge,
   Calendar,
-  ShieldCheck,
   Sparkles,
   Info
 } from 'lucide-react';
@@ -16,6 +14,8 @@ import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
+import { BatteryHealthPanel } from '../components/intelligence/BatteryHealthPanel';
+import { DrivingBehaviourPanel } from '../components/intelligence/DrivingBehaviourPanel';
 
 export const AnalyticsPage: React.FC = () => {
   const [timeFilter, setTimeFilter] = useState<'30days' | 'quarterly' | 'alltime'>('quarterly');
@@ -26,14 +26,6 @@ export const AnalyticsPage: React.FC = () => {
     { month: 'January', distanceKm: 810, energyKwh: 119.1, costInr: 2382, efficiency: 6.8, petrolEquiv: 6480 },
     { month: 'February', distanceKm: 590, energyKwh: 84.3, costInr: 1686, efficiency: 7.0, petrolEquiv: 4720 },
     { month: 'March', distanceKm: 660, energyKwh: 95.5, costInr: 1910, efficiency: 6.9, petrolEquiv: 5280 }
-  ];
-
-  const degradationCurve = [
-    { checkpoint: 'Delivery (0 km)', soh: 100 },
-    { checkpoint: '1,000 km', soh: 99.4 },
-    { checkpoint: '2,000 km', soh: 98.9 },
-    { checkpoint: '3,000 km', soh: 98.3 },
-    { checkpoint: 'Current (3,420 km)', soh: 98.0 }
   ];
 
   const maxDistance = Math.max(...monthlyData.map(d => d.distanceKm));
@@ -205,78 +197,57 @@ export const AnalyticsPage: React.FC = () => {
             </Card>
           </div>
 
-          {/* Right Column: Petrol Comparison & Battery Health Section */}
+          {/* Right Column: Fuel vs Electricity Economics */}
           <div className="lg:col-span-4 space-y-6">
             {/* Petrol vs EV Cost Comparison */}
-            <Card variant="solid" className="p-5 space-y-4 bg-white border-slate-200">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2 border-b border-slate-100 pb-3">
-                <Leaf className="w-4 h-4 text-emerald-600" />
-                <span>Fuel vs Electricity Economics</span>
-              </h3>
-
-              <div className="space-y-3">
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-slate-500">Petrol Car (14 km/l @ ₹102/l)</span>
-                    <span className="font-extrabold text-slate-800">₹38,200</span>
-                  </div>
-                  <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
-                    <div className="bg-rose-500 h-full w-full rounded-full" />
-                  </div>
-                </div>
-
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="text-emerald-800 font-semibold">ZepGO EV Actual Spent</span>
-                    <span className="font-extrabold text-emerald-700">₹14,400</span>
-                  </div>
-                  <div className="w-full bg-emerald-200 h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-600 h-full w-[38%] rounded-full" />
-                  </div>
-                </div>
-
-                <div className="p-3.5 bg-emerald-600 text-white rounded-xl shadow-xs text-center space-y-0.5">
-                  <span className="text-[10px] uppercase font-bold tracking-wider opacity-90 block">Net Driver Savings</span>
-                  <span className="text-xl font-black">₹23,800 Saved</span>
-                  <span className="text-[10px] opacity-80 block">Equivalent to 62% operating expense reduction</span>
-                </div>
-              </div>
-            </Card>
-
-            {/* Battery Health Analytics Section */}
-            <Card variant="solid" className="p-5 space-y-4 bg-white border-slate-200">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2">
-                  <BatteryCharging className="w-4 h-4 text-blue-600" />
-                  <span>Battery Health (SOH)</span>
+            <Card variant="solid" className="p-5 space-y-4 bg-white border-slate-200 h-full flex flex-col justify-between">
+              <div className="space-y-4">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2 border-b border-slate-100 pb-3">
+                  <Leaf className="w-4 h-4 text-emerald-600" />
+                  <span>Fuel vs Electricity Economics</span>
                 </h3>
-                <Badge variant="success">98.0% SOH</Badge>
+
+                <div className="space-y-3">
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-slate-500">Petrol Car (14 km/l @ ₹102/l)</span>
+                      <span className="font-extrabold text-slate-800">₹38,200</span>
+                    </div>
+                    <div className="w-full bg-slate-200 h-2 rounded-full overflow-hidden">
+                      <div className="bg-rose-500 h-full w-full rounded-full" />
+                    </div>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                    <div className="flex justify-between text-xs mb-1">
+                      <span className="text-emerald-800 font-semibold">ZepGO EV Actual Spent</span>
+                      <span className="font-extrabold text-emerald-700">₹14,400</span>
+                    </div>
+                    <div className="w-full bg-emerald-200 h-2 rounded-full overflow-hidden">
+                      <div className="bg-emerald-600 h-full w-[38%] rounded-full" />
+                    </div>
+                  </div>
+
+                  <div className="p-3.5 bg-emerald-600 text-white rounded-xl shadow-xs text-center space-y-0.5">
+                    <span className="text-[10px] uppercase font-bold tracking-wider opacity-90 block">Net Driver Savings</span>
+                    <span className="text-xl font-black">₹23,800 Saved</span>
+                    <span className="text-[10px] opacity-80 block">Equivalent to 62% operating expense reduction</span>
+                  </div>
+                </div>
               </div>
 
-              <div className="space-y-2.5">
-                <div className="text-xs text-slate-500 leading-relaxed">
-                  State of Health degradation tracking modeled over 3,420 km:
-                </div>
-
-                <div className="space-y-2">
-                  {degradationCurve.map((deg, i) => (
-                    <div key={deg.checkpoint} className="flex justify-between items-center text-xs p-2 rounded-lg bg-slate-50 border border-slate-100">
-                      <span className="text-slate-600 font-medium">{deg.checkpoint}</span>
-                      <span className={`font-mono font-bold ${i === degradationCurve.length - 1 ? 'text-emerald-700 font-extrabold' : 'text-slate-800'}`}>
-                        {deg.soh}%
-                      </span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="p-2.5 bg-blue-50 border border-blue-100 rounded-xl text-[11px] text-blue-800 flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" />
-                  <span>Pack thermals optimal (28°C). Battery cell degradation is well within manufacturer warranty specs.</span>
-                </div>
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-[11px] text-slate-600">
+                Monthly figures reflect illustrative prototype corridor telemetry; live Battery Health & Driving Behaviour engines below connect directly to FastAPI.
               </div>
             </Card>
           </div>
         </div>
+
+        {/* AI Battery Health Prediction Dashboard */}
+        <BatteryHealthPanel />
+
+        {/* AI Driving Behaviour Analytics Dashboard */}
+        <DrivingBehaviourPanel />
       </div>
     </AppLayout>
   );
