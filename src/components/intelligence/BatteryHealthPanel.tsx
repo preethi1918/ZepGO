@@ -6,7 +6,9 @@ import {
   Info,
   ShieldCheck,
   TrendingDown,
-  Activity
+  Activity,
+  AlertTriangle,
+  Zap
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
@@ -178,52 +180,103 @@ export const BatteryHealthPanel: React.FC = () => {
       {!loading && !error && data && (
         <div className="space-y-5">
           {/* Simulation Notice */}
-          <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex items-start gap-2">
-            <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
-            <span>{data.data_lineage_notice}</span>
+          <div className="p-3 rounded-xl bg-blue-50 border border-blue-200 text-[11px] text-blue-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <span className="flex items-start gap-2">
+              <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <span>{data.data_lineage_notice}</span>
+            </span>
+            <span className="font-mono font-bold text-[10px] px-2 py-0.5 rounded-full bg-white border border-blue-200 shrink-0">
+              {data.chemistry_label || data.battery_chemistry}
+            </span>
           </div>
+
+          {/* Temperature Warning Banner (when elevated heat or cold soak) */}
+          {(data.temperature_impact.thermal_risk_band === 'Severe Heat Stress' ||
+            data.temperature_impact.thermal_risk_band === 'Cold Soak Risk') && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <span className="font-extrabold block">
+                  Battery Thermal Warning: {data.temperature_impact.thermal_risk_band} ({data.temperature_impact.avg_ambient_temp_c}°C)
+                </span>
+                <span className="text-[11px] text-amber-900">{data.temperature_impact.recommended_thermal_action}</span>
+              </div>
+            </div>
+          )}
 
           {/* 4 Summary Metrics */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200">
-              <span className="text-[10px] font-bold uppercase text-emerald-700 block">Estimated SOH</span>
-              <div className="text-3xl font-black text-emerald-800 font-mono mt-1">
+            <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold uppercase text-emerald-700">Estimated SOH</span>
+                <Badge variant={data.estimated_soh_percent >= 88 ? 'success' : 'warning'}>{data.soh_status}</Badge>
+              </div>
+              <div className="text-3xl font-black text-emerald-800 font-mono">
                 {data.estimated_soh_percent}%
               </div>
-              <span className="text-xs font-bold text-emerald-700">{data.soh_status}</span>
+              <div className="w-full h-2 bg-emerald-200/70 rounded-full overflow-hidden">
+                <div
+                  className="bg-emerald-600 h-full rounded-full transition-all duration-500"
+                  style={{ width: `${data.estimated_soh_percent}%` }}
+                />
+              </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Usable Capacity</span>
-              <div className="text-2xl font-black text-slate-900 font-mono mt-1">
-                {data.usable_capacity_kwh} kWh
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">Capacity Degradation</span>
+              <div className="text-2xl font-black text-slate-900 font-mono">
+                {data.usable_capacity_kwh} <span className="text-xs font-semibold text-slate-500">/ {data.original_capacity_kwh} kWh</span>
               </div>
-              <span className="text-[11px] text-slate-500">
-                Original: {data.original_capacity_kwh} kWh (-{data.capacity_loss_kwh} kWh)
+              <div className="w-full h-2 bg-rose-200 rounded-full overflow-hidden">
+                <div
+                  className="bg-blue-600 h-full rounded-full"
+                  style={{ width: `${Math.min(100, (data.usable_capacity_kwh / Math.max(data.original_capacity_kwh, 1)) * 100)}%` }}
+                />
+              </div>
+              <span className="text-[11px] text-slate-500 block">
+                -{data.capacity_loss_kwh} kWh cumulative fade
               </span>
             </div>
 
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Charge Cycles</span>
-              <div className="text-2xl font-black text-slate-900 font-mono mt-1">
+            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase text-slate-500 block">Charge Cycles & Life</span>
+              <div className="text-2xl font-black text-slate-900 font-mono">
                 {data.cycle_tracking.estimated_cycles}
               </div>
-              <span className="text-[11px] text-slate-500">
-                {data.cycle_tracking.remaining_lifecycle_percent}% rated life left ({data.cycle_tracking.rated_cycle_life} cyc)
+              <span className="text-[11px] text-slate-500 block">
+                {data.cycle_tracking.remaining_lifecycle_percent}% of {data.cycle_tracking.rated_cycle_life} rated cycles left
               </span>
+              {data.cycle_tracking.estimated_years_to_80_percent_soh !== undefined && (
+                <span className="text-[10px] font-bold text-emerald-700 block">
+                  Est. {data.cycle_tracking.estimated_years_to_80_percent_soh} yrs to 80% SOH
+                </span>
+              )}
             </div>
 
-            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200">
-              <span className="text-[10px] font-bold uppercase text-amber-800 block">Thermal Impact</span>
-              <div className="text-lg font-black text-amber-900 mt-1 flex items-center gap-1.5">
-                <Thermometer className="w-4 h-4 text-amber-600" />
+            <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase text-amber-800 block">Thermal & DC Fast Impact</span>
+              <div className="text-base font-black text-amber-900 flex items-center gap-1.5">
+                <Thermometer className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>{data.temperature_impact.thermal_risk_band}</span>
               </div>
-              <span className="text-[11px] text-amber-800">
+              <span className="text-[11px] text-amber-800 block">
                 DC Throttle Risk: <strong>{data.temperature_impact.fast_charge_throttle_risk}</strong>
               </span>
+              {data.fast_charge_impact && (
+                <span className="text-[10px] text-amber-900 flex items-center gap-1">
+                  <Zap className="w-3 h-3 text-amber-600" />
+                  <span>Fast-Charge Stress: {data.fast_charge_impact.risk_level} (-{data.fast_charge_impact.estimated_soh_impact_percent}%)</span>
+                </span>
+              )}
             </div>
           </div>
+
+          {/* Health Explanation Callout */}
+          {data.health_explanation && (
+            <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
+              <strong className="text-slate-900">Diagnostic Explanation:</strong> {data.health_explanation}
+            </div>
+          )}
 
           {/* Degradation Breakdown & Long-Term Projection */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

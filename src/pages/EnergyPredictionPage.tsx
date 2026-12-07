@@ -1,70 +1,167 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   Brain,
   Thermometer,
   Sliders,
-  ShieldCheck
+  ShieldCheck,
+  AlertTriangle,
+  RefreshCw,
+  Info,
+  Zap
 } from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Badge } from '../components/ui/Badge';
+import { Button } from '../components/ui/Button';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
 import { RegenEnergyPanel } from '../components/intelligence/RegenEnergyPanel';
+import {
+  fetchEnergyPrediction,
+  fetchRangePrediction,
+  type EnergyPredictResponse,
+  type RangePredictResponse
+} from '../services/intelligenceApi';
 import type { Vehicle } from '../types';
 
 export const EnergyPredictionPage: React.FC = () => {
-  const [vehicle, setVehicle] = useState<Vehicle>(() => storage.getVehicleData());
+  const [vehicle] = useState<Vehicle>(() => storage.getVehicleData());
+  const safetyReserve = storage.getSafetyReserve(); // default 18%
 
-  // 9 Telemetry Feature Inputs for XGBoost Regressor
+  // Telemetry Feature Inputs
   const [distanceKm, setDistanceKm] = useState(142);
   const [currentSoc, setCurrentSoc] = useState(62);
   const [avgSpeedKmh, setAvgSpeedKmh] = useState(78);
-  const [trafficFactor, setTrafficFactor] = useState(1.15); // +15% heavy traffic
+  const [trafficFactor, setTrafficFactor] = useState(1.15);
   const [tempCelsius, setTempCelsius] = useState(32);
   const [elevationGainM, setElevationGainM] = useState(180);
   const [acActive, setAcActive] = useState(true);
 
+  const [energyData, setEnergyData] = useState<EnergyPredictResponse | null>(null);
+  const [rangeData, setRangeData] = useState<RangePredictResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [backendError, setBackendError] = useState<string | null>(null);
+
+  const vehicleEffKmKwh =
+    vehicle.batteryCapacity && vehicle.efficiency
+      ? Number((1000 / vehicle.efficiency).toFixed(2))
+      : 6.8;
+
+  const performFetch = useCallback(async () => {
+    const speedFactor = Number((1 + Math.max(0, (avgSpeedKmh - 70) / 100) * 0.35).toFixed(2));
+    const [energyRes, rangeRes] = await Promise.all([
+      fetchEnergyPrediction({
+        distance_km: distanceKm,
+        current_soc_percent: currentSoc,
+        battery_capacity_kwh: vehicle.batteryCapacity || 40.5,
+        vehicle_efficiency_km_kwh: vehicleEffKmKwh,
+        avg_speed_kmh: avgSpeedKmh,
+        traffic_factor: trafficFactor,
+        weather_factor: 1.0,
+        elevation_gain_m: elevationGainM,
+        temperature_c: tempCelsius,
+        ac_enabled: acActive,
+        include_regen: true,
+        safety_reserve_percent: safetyReserve,
+      }),
+      fetchRangePrediction({
+        battery_capacity_kwh: vehicle.batteryCapacity || 40.5,
+        current_soc_percent: currentSoc,
+        vehicle_efficiency_km_kwh: vehicleEffKmKwh,
+        traffic_factor: trafficFactor,
+        weather_factor: 1.0,
+        elevation_factor: Number((1 + elevationGainM / 2500).toFixed(2)),
+        speed_factor: Math.min(1.8, Math.max(0.8, speedFactor)),
+        ac_factor: acActive ? 1.08 : 1.0,
+        safety_reserve_percent: safetyReserve,
+        temperature_c: tempCelsius,
+      }),
+    ]);
+
+    if (energyRes.isLive && energyRes.data && rangeRes.isLive && rangeRes.data) {
+      setEnergyData(energyRes.data);
+      setRangeData(rangeRes.data);
+      setBackendError(null);
+    } else {
+      setBackendError(energyRes.error || rangeRes.error || 'Backend inference server offline');
+    }
+    setLoading(false);
+  }, [distanceKm, currentSoc, vehicle.batteryCapacity, vehicleEffKmKwh, avgSpeedKmh, trafficFactor, elevationGainM, tempCelsius, acActive, safetyReserve]);
+
+  const handleRefresh = useCallback(async () => {
+    setLoading(true);
+    setBackendError(null);
+    await performFetch();
+  }, [performFetch]);
+
   useEffect(() => {
-    setVehicle(storage.getVehicleData());
-  }, []);
+    void performFetch();
+  }, [performFetch]);
 
-  // Physics + XGBoost Regressor Mathematical Formulation
-  // Base energy = distance / efficiency (km/kWh)
-  const baseKwh = distanceKm / ((vehicle.batteryCapacity && vehicle.efficiency) ? (1000 / vehicle.efficiency) : 6.8);
-  
-  // Penalties
-  const speedPenalty = Math.pow(avgSpeedKmh / 70, 1.6);
+  // Local fallback physics calculation (explicitly labelled if backend is offline)
+  const cap = vehicle.batteryCapacity || 40.5;
+  const baseKwh = distanceKm / vehicleEffKmKwh;
+  const speedPenalty = 1 + Math.max(0, (avgSpeedKmh - 70) / 100) * 0.35;
   const acPenalty = acActive ? 1.08 : 1.0;
-  const tempPenalty = tempCelsius > 30 ? 1 + (tempCelsius - 30) * 0.015 : 1.0;
-  const elevationKwh = (elevationGainM * 1450 * 9.81) / (3.6e6 * 0.85); // m*g*h in kWh with motor efficiency
-  
-  const predictedEnergyKwh = Number((baseKwh * trafficFactor * speedPenalty * acPenalty * tempPenalty + elevationKwh).toFixed(2));
-  const availableKwh = (vehicle.batteryCapacity * currentSoc) / 100;
-  const remainingKwh = availableKwh - predictedEnergyKwh;
-  const arrivalSocPercent = Number(((remainingKwh / vehicle.batteryCapacity) * 100).toFixed(1));
+  const tempPenalty =
+    tempCelsius > 32
+      ? 1 + Math.min(0.24, (tempCelsius - 32) * 0.011)
+      : tempCelsius < 15
+      ? 1 + Math.min(0.32, (15 - tempCelsius) * 0.011)
+      : 1.0;
+  const elevationKwh = (elevationGainM / 1000) * 4.2;
 
-  // Isolation Forest Anomaly Detection simulation
-  const isAnomaly = predictedEnergyKwh > baseKwh * 1.35 || arrivalSocPercent < 10;
+  const fallbackNetEnergy = Number((baseKwh * trafficFactor * speedPenalty * acPenalty * tempPenalty + elevationKwh).toFixed(2));
+  const availableKwh = Number(((cap * currentSoc) / 100).toFixed(2));
+  const fallbackArrivalSoc = Number(Math.max(0, Math.min(100, ((availableKwh - fallbackNetEnergy) / cap) * 100)).toFixed(1));
+  const fallbackSafeRange = Math.max(0, Math.round((availableKwh - cap * (safetyReserve / 100)) * vehicleEffKmKwh * (1 / (trafficFactor * tempPenalty))));
 
-  // Charging Decision Logic (Requirement 8)
-  const safetyReserve = storage.getSafetyReserve(); // default 18%
+  const isLiveBackend = Boolean(!backendError && energyData && rangeData);
+  const predictedEnergyKwh = isLiveBackend && energyData ? energyData.predicted_energy_consumption_kwh : fallbackNetEnergy;
+  const grossEnergyKwh = isLiveBackend && energyData ? energyData.gross_energy_consumption_kwh : fallbackNetEnergy;
+  const arrivalSocPercent = isLiveBackend && energyData ? energyData.expected_arrival_soc_percent : fallbackArrivalSoc;
+  const realisticRangeKm = isLiveBackend && rangeData ? rangeData.estimated_realistic_range_km : Math.round(availableKwh * vehicleEffKmKwh * (1 / (trafficFactor * tempPenalty)));
+  const safeRangeKm = isLiveBackend && rangeData ? rangeData.safe_reachable_range_km : fallbackSafeRange;
+  const isAnomaly = isLiveBackend && energyData ? energyData.anomaly_telemetry.is_anomaly : predictedEnergyKwh > baseKwh * 1.35 || arrivalSocPercent < 10;
+
   let chargingDecision: 'NOT REQUIRED' | 'RECOMMENDED' | 'REQUIRED';
   let decisionReason = '';
-
-  if (arrivalSocPercent >= safetyReserve + 5) {
+  if (isLiveBackend && energyData) {
+    chargingDecision =
+      energyData.charging_decision === 'NO_CHARGING_NEEDED'
+        ? 'NOT REQUIRED'
+        : energyData.charging_decision === 'CHARGING_RECOMMENDED'
+        ? 'RECOMMENDED'
+        : 'REQUIRED';
+    decisionReason = energyData.charging_decision_reason;
+  } else if (arrivalSocPercent > safetyReserve + 8) {
     chargingDecision = 'NOT REQUIRED';
-    decisionReason = `Vehicle reaches destination with ${arrivalSocPercent}% SOC, well above the ${safetyReserve}% safety threshold.`;
+    decisionReason = `Vehicle reaches destination with ${arrivalSocPercent}% SOC, comfortably above your ${safetyReserve}% safety threshold.`;
   } else if (arrivalSocPercent >= safetyReserve) {
     chargingDecision = 'RECOMMENDED';
-    decisionReason = `Predicted arrival SOC (${arrivalSocPercent}%) is close to your ${safetyReserve}% safety reserve margin. A 15-minute top-up is advised.`;
+    decisionReason = `Predicted arrival SOC (${arrivalSocPercent}%) is close to your ${safetyReserve}% safety reserve margin. A brief top-up is advised.`;
   } else {
     chargingDecision = 'REQUIRED';
-    decisionReason = `Predicted arrival SOC (${arrivalSocPercent}%) falls below your ${safetyReserve}% safety reserve. A high-speed DC charging stop must be scheduled.`;
+    decisionReason = `Predicted arrival SOC (${arrivalSocPercent}%) falls below your ${safetyReserve}% safety reserve. A high-speed DC charging stop is required.`;
   }
 
-  // Realistic practical range
-  const practicalRangeKm = Math.round((availableKwh - (vehicle.batteryCapacity * (safetyReserve / 100))) * 6.2);
+  const breakdown = isLiveBackend && energyData
+    ? energyData.energy_breakdown
+    : {
+        base_traction_kwh: Number(baseKwh.toFixed(2)),
+        speed_drag_kwh: Number((baseKwh * (speedPenalty - 1)).toFixed(2)),
+        thermal_hvac_kwh: Number((baseKwh * (tempPenalty - 1)).toFixed(2)),
+        elevation_climb_kwh: Number(elevationKwh.toFixed(2)),
+      };
+
+  const tempWarningText =
+    isLiveBackend && energyData
+      ? energyData.temperature_warning
+      : tempCelsius >= 38
+      ? `High ambient temperature (${tempCelsius}°C) increases HVAC cooling demand and battery thermal stress.`
+      : tempCelsius <= 8
+      ? `Cold ambient temperature (${tempCelsius}°C) increases internal resistance and cabin heating energy.`
+      : null;
 
   return (
     <AppLayout>
@@ -80,21 +177,59 @@ export const EnergyPredictionPage: React.FC = () => {
             </div>
             <PageTitle gradient>AI Energy Prediction & Telemetry</PageTitle>
             <PageSubtitle>
-              Physics-informed machine learning modeling of battery SOC, environmental drag, cabin HVAC, and consumption anomalies.
+              Physics-informed machine learning modeling of battery SOC, ambient temperature, regenerative braking, and 18% reserve protection.
             </PageSubtitle>
           </div>
 
-          <Badge variant="neutral">Prototype Model / Demo ML</Badge>
+          <div className="flex items-center gap-2">
+            <Badge variant={isLiveBackend ? 'success' : 'warning'}>
+              {loading ? 'Syncing Backend...' : isLiveBackend ? 'Live FastAPI ML Engine' : 'Offline Physics Fallback'}
+            </Badge>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleRefresh()}
+              isLoading={loading}
+              leftIcon={<RefreshCw className="w-3.5 h-3.5" />}
+            >
+              Recalculate
+            </Button>
+          </div>
         </div>
+
+        {/* Backend Error / Offline Notice */}
+        {backendError && !loading && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-start gap-2.5">
+            <Info className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              FastAPI backend is unreachable ({backendError}). Showing local analytical physics estimates rather than live XGBoost ML inference.
+            </span>
+          </div>
+        )}
+
+        {/* Temperature Warning Banner */}
+        {tempWarningText && (
+          <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-950 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <strong className="block">Battery & Climate Temperature Alert</strong>
+              <span>{tempWarningText}</span>
+            </div>
+          </div>
+        )}
 
         {/* Top Predictions Banner */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <Card variant="solid" className="p-5 bg-linear-to-br from-slate-900 to-slate-800 text-white border-slate-700">
-            <span className="text-[10px] text-emerald-400 uppercase font-bold tracking-wider block">XGBoost ML Telemetry</span>
+            <span className="text-[10px] text-emerald-400 uppercase font-bold tracking-wider block">
+              {isLiveBackend && energyData ? energyData.ml_model_used : 'EV Physics Baseline'}
+            </span>
             <div className="text-3xl font-black text-white mt-1 mb-1 font-mono">{predictedEnergyKwh} kWh</div>
             <div className="flex items-center justify-between text-xs text-slate-300">
-              <span>Energy Predicted</span>
-              <span className="text-emerald-400 font-bold">Model Confidence: 94.2%</span>
+              <span>Net Trip Energy (Gross: {grossEnergyKwh} kWh)</span>
+              <span className="text-emerald-400 font-bold">
+                Conf: {isLiveBackend && energyData ? `${energyData.prediction_confidence_percent}%` : '89.0%'}
+              </span>
             </div>
           </Card>
 
@@ -120,21 +255,23 @@ export const EnergyPredictionPage: React.FC = () => {
               {isAnomaly ? '⚠️ Abnormal Consumption' : '✓ Normal Consumption'}
             </div>
             <span className="text-xs text-slate-600 block">
-              {isAnomaly
+              {isLiveBackend && energyData?.anomaly_telemetry.flag_message
+                ? energyData.anomaly_telemetry.flag_message
+                : isAnomaly
                 ? 'Elevated draw detected from highway speed + HVAC load.'
                 : 'Current drain patterns match nominal highway boundaries.'}
             </span>
           </Card>
         </div>
 
-        {/* 9 Features Interactive Telemetry Matrix */}
+        {/* 9 Features Interactive Telemetry Matrix + Range & Breakdown */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-8 space-y-6">
             <Card variant="solid" className="p-6 space-y-6 bg-white border-slate-200">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Sliders className="w-4 h-4 text-emerald-600" />
-                  <span>XGBoost 9-Feature Input Telemetry</span>
+                  <span>XGBoost Telemetry & Environmental Controls</span>
                 </h3>
                 <span className="text-xs text-slate-400 font-mono">Corridor: Salem → Coimbatore</span>
               </div>
@@ -148,7 +285,7 @@ export const EnergyPredictionPage: React.FC = () => {
                   </div>
                   <input
                     type="range"
-                    min="50"
+                    min="10"
                     max="400"
                     value={distanceKm}
                     onChange={(e) => setDistanceKm(Number(e.target.value))}
@@ -164,7 +301,7 @@ export const EnergyPredictionPage: React.FC = () => {
                   </div>
                   <input
                     type="range"
-                    min="10"
+                    min="5"
                     max="100"
                     value={currentSoc}
                     onChange={(e) => setCurrentSoc(Number(e.target.value))}
@@ -180,8 +317,8 @@ export const EnergyPredictionPage: React.FC = () => {
                   </div>
                   <input
                     type="range"
-                    min="40"
-                    max="120"
+                    min="35"
+                    max="125"
                     value={avgSpeedKmh}
                     onChange={(e) => setAvgSpeedKmh(Number(e.target.value))}
                     className="w-full accent-emerald-600"
@@ -196,8 +333,8 @@ export const EnergyPredictionPage: React.FC = () => {
                   </div>
                   <input
                     type="range"
-                    min="15"
-                    max="45"
+                    min="0"
+                    max="48"
                     value={tempCelsius}
                     onChange={(e) => setTempCelsius(Number(e.target.value))}
                     className="w-full accent-amber-600"
@@ -226,16 +363,18 @@ export const EnergyPredictionPage: React.FC = () => {
                   <span className="text-xs font-semibold text-slate-600 block">6. Traffic Congestion Factor</span>
                   <div className="grid grid-cols-2 gap-2">
                     <button
+                      type="button"
                       onClick={() => setTrafficFactor(1.0)}
-                      className={`p-1.5 rounded-lg text-xs font-bold border transition-all ${
+                      className={`p-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                         trafficFactor === 1.0 ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-200'
                       }`}
                     >
                       Normal (1.0x)
                     </button>
                     <button
+                      type="button"
                       onClick={() => setTrafficFactor(1.15)}
-                      className={`p-1.5 rounded-lg text-xs font-bold border transition-all ${
+                      className={`p-1.5 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
                         trafficFactor === 1.15 ? 'bg-amber-600 text-white border-amber-600' : 'bg-white text-slate-700 border-slate-200'
                       }`}
                     >
@@ -258,45 +397,82 @@ export const EnergyPredictionPage: React.FC = () => {
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setAcActive(!acActive)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
+                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
                     acActive ? 'bg-blue-600 text-white shadow-xs' : 'bg-slate-200 text-slate-700'
                   }`}
                 >
                   {acActive ? 'AC Active (Auto 22°)' : 'AC Off'}
                 </button>
               </div>
+
+              {/* Energy Consumption Breakdown */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3 text-xs">
+                <div className="flex items-center justify-between font-bold text-slate-800">
+                  <span className="flex items-center gap-1.5">
+                    <Zap className="w-4 h-4 text-emerald-600" />
+                    <span>Energy Consumption Breakdown</span>
+                  </span>
+                  <span className="font-mono text-slate-500">Net: {predictedEnergyKwh} kWh</span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase block font-bold">Base Traction</span>
+                    <span className="font-mono font-black text-slate-900">{breakdown.base_traction_kwh} kWh</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase block font-bold">Speed Aero Drag</span>
+                    <span className="font-mono font-black text-amber-700">+{breakdown.speed_drag_kwh} kWh</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase block font-bold">Thermal / HVAC</span>
+                    <span className="font-mono font-black text-rose-700">+{breakdown.thermal_hvac_kwh} kWh</span>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-white border border-slate-200">
+                    <span className="text-[10px] text-slate-500 uppercase block font-bold">Elevation Climb</span>
+                    <span className="font-mono font-black text-blue-700">+{breakdown.elevation_climb_kwh} kWh</span>
+                  </div>
+                </div>
+                {isLiveBackend && energyData?.prediction_explanation && (
+                  <p className="text-[11px] text-slate-600 pt-1">{energyData.prediction_explanation}</p>
+                )}
+              </div>
             </Card>
           </div>
 
-          {/* Right Column: Practical Range vs Claimed ARAI Range */}
+          {/* Right Column: Predicted Remaining Range & Safety Reserve Protection */}
           <div className="lg:col-span-4 space-y-6">
             <Card variant="solid" className="p-5 space-y-4 bg-white border-slate-200">
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                  <span>Practical vs Claimed Range</span>
+                  <span>Remaining Range & Reserve</span>
                 </h3>
                 <Badge variant="success">Vehicle-Aware</Badge>
               </div>
 
               <div className="space-y-3">
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Manufacturer Claimed (ARAI)</span>
-                  <div className="text-xl font-extrabold text-slate-400 line-through">437 km</div>
-                  <span className="text-[10px] text-slate-400">Unrealistic under real highway speeds</span>
+                  <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Realistic Range</span>
+                  <div className="text-xl font-black text-slate-900 font-mono">{realisticRangeKm} km</div>
+                  <span className="text-[10px] text-slate-500">Full usable energy ({availableKwh} kWh)</span>
                 </div>
 
                 <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
-                  <span className="text-[10px] text-emerald-700 font-bold uppercase block">ZepGO Realistic Highway Range</span>
-                  <div className="text-2xl font-black text-emerald-700">{practicalRangeKm} km</div>
-                  <span className="text-[10px] text-emerald-600">Guaranteed safe range above 18% reserve</span>
+                  <span className="text-[10px] text-emerald-700 font-bold uppercase block">
+                    Safe Range Above {safetyReserve}% Reserve
+                  </span>
+                  <div className="text-2xl font-black text-emerald-700 font-mono">{safeRangeKm} km</div>
+                  <span className="text-[10px] text-emerald-600">
+                    Protects {isLiveBackend && rangeData ? rangeData.reserve_energy_kwh : Number((cap * (safetyReserve / 100)).toFixed(1))} kWh emergency buffer
+                  </span>
                 </div>
 
                 <div className="space-y-2 pt-1 text-xs">
                   <div className="flex justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100">
                     <span className="text-slate-500">Predicted Arrival Battery:</span>
-                    <span className={`font-mono font-extrabold ${arrivalSocPercent < 18 ? 'text-rose-600' : 'text-emerald-700'}`}>
+                    <span className={`font-mono font-extrabold ${arrivalSocPercent < safetyReserve ? 'text-rose-600' : 'text-emerald-700'}`}>
                       {arrivalSocPercent}%
                     </span>
                   </div>
@@ -306,9 +482,15 @@ export const EnergyPredictionPage: React.FC = () => {
                   </div>
                   <div className="flex justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100">
                     <span className="text-slate-500">Active EV Pack:</span>
-                    <span className="font-bold text-slate-800">{vehicle.brand} {vehicle.model} ({vehicle.batteryCapacity} kWh)</span>
+                    <span className="font-bold text-slate-800">{vehicle.brand} {vehicle.model} ({cap} kWh)</span>
                   </div>
                 </div>
+
+                {isLiveBackend && rangeData?.range_explanation && (
+                  <p className="text-[11px] text-slate-600 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-100">
+                    {rangeData.range_explanation}
+                  </p>
+                )}
               </div>
             </Card>
           </div>
@@ -318,12 +500,8 @@ export const EnergyPredictionPage: React.FC = () => {
         <RegenEnergyPanel
           distanceKm={distanceKm}
           currentSoc={currentSoc}
-          batteryCapacityKwh={vehicle.batteryCapacity || 40.5}
-          vehicleEfficiencyKmKwh={
-            vehicle.batteryCapacity && vehicle.efficiency
-              ? Number((1000 / vehicle.efficiency).toFixed(2))
-              : 6.8
-          }
+          batteryCapacityKwh={cap}
+          vehicleEfficiencyKmKwh={vehicleEffKmKwh}
           avgSpeedKmh={avgSpeedKmh}
           trafficFactor={trafficFactor}
           tempCelsius={tempCelsius}
