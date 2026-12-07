@@ -36,6 +36,7 @@ export const EnergyPredictionPage: React.FC = () => {
   const [tempCelsius, setTempCelsius] = useState(32);
   const [elevationGainM, setElevationGainM] = useState(180);
   const [acActive, setAcActive] = useState(true);
+  const [driverScore, setDriverScore] = useState(82);
 
   const [energyData, setEnergyData] = useState<EnergyPredictResponse | null>(null);
   const [rangeData, setRangeData] = useState<RangePredictResponse | null>(null);
@@ -75,6 +76,8 @@ export const EnergyPredictionPage: React.FC = () => {
         ac_factor: acActive ? 1.08 : 1.0,
         safety_reserve_percent: safetyReserve,
         temperature_c: tempCelsius,
+        driving_behaviour_score: driverScore,
+        planned_distance_km: distanceKm,
       }),
     ]);
 
@@ -86,7 +89,7 @@ export const EnergyPredictionPage: React.FC = () => {
       setBackendError(energyRes.error || rangeRes.error || 'Backend inference server offline');
     }
     setLoading(false);
-  }, [distanceKm, currentSoc, vehicle.batteryCapacity, vehicleEffKmKwh, avgSpeedKmh, trafficFactor, elevationGainM, tempCelsius, acActive, safetyReserve]);
+  }, [distanceKm, currentSoc, vehicle.batteryCapacity, vehicleEffKmKwh, avgSpeedKmh, trafficFactor, elevationGainM, tempCelsius, acActive, safetyReserve, driverScore]);
 
   const handleRefresh = useCallback(async () => {
     setLoading(true);
@@ -453,10 +456,36 @@ export const EnergyPredictionPage: React.FC = () => {
               </div>
 
               <div className="space-y-3">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+                  <div className="flex justify-between font-bold text-slate-700">
+                    <span>Driver Behaviour Score</span>
+                    <span className="font-mono text-blue-700">{driverScore}/100</span>
+                  </div>
+                  <input
+                    type="range"
+                    min="35"
+                    max="98"
+                    value={driverScore}
+                    onChange={(e) => setDriverScore(Number(e.target.value))}
+                    className="w-full accent-blue-600"
+                  />
+                </div>
+
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <span className="text-[10px] text-slate-500 font-bold uppercase block">Total Realistic Range</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] text-slate-500 font-bold uppercase">Personalised Realistic Range</span>
+                    {isLiveBackend && rangeData?.data_mode && (
+                      <Badge variant={rangeData.is_historical_data_available ? 'success' : 'info'}>
+                        {rangeData.is_historical_data_available ? 'Historical Calibrated' : 'Baseline Sim'}
+                      </Badge>
+                    )}
+                  </div>
                   <div className="text-xl font-black text-slate-900 font-mono">{realisticRangeKm} km</div>
-                  <span className="text-[10px] text-slate-500">Full usable energy ({availableKwh} kWh)</span>
+                  <span className="text-[10px] text-slate-500">
+                    {isLiveBackend && typeof rangeData?.baseline_estimated_range_km === 'number'
+                      ? `Baseline: ${rangeData.baseline_estimated_range_km} km (${(rangeData.driving_behaviour_range_delta_km ?? 0) >= 0 ? '+' : ''}${rangeData.driving_behaviour_range_delta_km ?? 0} km driver effect)`
+                      : `Full usable energy (${availableKwh} kWh)`}
+                  </span>
                 </div>
 
                 <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">

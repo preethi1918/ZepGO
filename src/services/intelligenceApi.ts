@@ -294,18 +294,54 @@ export interface DrivingBehaviourRequest {
   regen_utilization_percent: number;
   idle_time_percent: number;
   safety_reserve_percent: number;
+  historical_efficiency_km_kwh?: number;
+  telemetry_available?: boolean;
+  soh_percent?: number;
+  temperature_c?: number;
+  weather_factor?: number;
+  road_condition?: 'good' | 'congested' | 'poor' | 'wet' | 'slippery' | 'waterlogged';
+  elevation_loss_m?: number;
+  planned_distance_km?: number;
+}
+
+export interface DrivingRecommendationItem {
+  id: string;
+  title: string;
+  priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  reason: string;
+  expected_benefit: string;
+  supporting_input: string;
+  data_source: string;
 }
 
 export interface DrivingBehaviourResponse {
   vehicle_id: string;
   input_mode: string;
   is_telemetry_simulated: boolean;
+  telemetry_completeness?: string;
   telemetry_notice: string;
   efficiency_score: number;
   efficiency_grade: string;
   driving_style: string;
+  identified_inefficient_patterns?: string[];
+  energy_consumption_metrics?: {
+    baseline_consumption_wh_km: number;
+    driving_consumption_wh_km: number;
+    consumption_delta_wh_km: number;
+    historical_efficiency_used: boolean;
+    speed_source: string;
+  };
+  data_provenance?: {
+    input_mode: string;
+    is_telemetry_simulated: boolean;
+    telemetry_completeness: string;
+    historical_efficiency_used: boolean;
+    speed_source: string;
+    notice: string;
+  };
   acceleration_analysis: {
     score: number;
+    smoothness_percent?: number;
     rating: string;
     harsh_events_per_100km: number;
     estimated_energy_penalty_percent: number;
@@ -316,6 +352,7 @@ export interface DrivingBehaviourResponse {
     rating: string;
     harsh_braking_per_100km: number;
     regen_utilization_percent: number;
+    regen_efficiency_label?: string;
     insight: string;
   };
   speed_pattern_analysis: {
@@ -323,17 +360,28 @@ export interface DrivingBehaviourResponse {
     avg_speed_kmh: number;
     max_speed_kmh: number;
     speed_variability_kmh: number;
+    speed_consistency_percent?: number;
     aero_drag_penalty_percent: number;
     insight: string;
   };
   personalized_range: {
     baseline_realistic_range_km: number;
     personalized_range_km: number;
+    safe_reachable_range_km?: number;
+    predicted_arrival_soc_percent?: number;
+    safety_reserve_percent?: number;
+    evaluated_distance_km?: number;
+    soh_percent?: number;
     range_delta_km: number;
     range_multiplier: number;
     rated_efficiency_km_kwh: number;
     projected_efficiency_km_kwh: number;
+    range_confidence_percent?: number;
+    range_confidence_label?: string;
+    data_mode?: string;
+    range_explanation?: string;
   };
+  recommendations?: DrivingRecommendationItem[];
   insights: string[];
 }
 
@@ -388,19 +436,34 @@ export interface RangePredictRequest {
   temperature_c?: number;
   elevation_loss_m?: number;
   regen_level?: 'off' | 'low' | 'standard' | 'high';
+  soh_percent?: number;
+  driving_behaviour_score?: number;
+  historical_efficiency_km_kwh?: number;
+  planned_distance_km?: number;
+  road_condition?: 'good' | 'congested' | 'poor' | 'wet' | 'slippery' | 'waterlogged';
+  elevation_gain_m?: number;
 }
 
 export interface RangePredictResponse {
   battery_capacity_kwh: number;
+  effective_capacity_kwh?: number;
+  soh_percent?: number;
   current_soc_percent: number;
   available_energy_kwh: number;
   base_range_km: number;
+  baseline_estimated_range_km?: number;
+  personalised_estimated_range_km?: number;
+  driving_behaviour_range_delta_km?: number;
+  driving_behaviour_impact_percent?: number;
+  driving_multiplier?: number;
   environmental_multiplier: number;
   estimated_realistic_range_km: number;
   safe_reachable_range_km: number;
   reserve_energy_kwh: number;
   usable_energy_above_reserve_kwh: number;
   reserve_protection_status: string;
+  predicted_arrival_soc_percent?: number;
+  evaluated_distance_km?: number;
   regen_bonus_km: number;
   regen_recovered_kwh: number;
   battery_status: string;
@@ -410,6 +473,10 @@ export interface RangePredictResponse {
     band: string;
     note: string;
   };
+  range_confidence_percent?: number;
+  range_confidence_label?: string;
+  is_historical_data_available?: boolean;
+  data_mode?: string;
   range_explanation: string;
   is_estimate: boolean;
 }
