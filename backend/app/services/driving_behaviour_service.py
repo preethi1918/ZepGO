@@ -91,6 +91,12 @@ class DrivingBehaviourService:
         safety_reserve_percent: float = 18.0,
         historical_efficiency_km_kwh: Optional[float] = None,
         telemetry_available: Optional[bool] = None,
+        soh_percent: float = 100.0,
+        temperature_c: Optional[float] = None,
+        weather_factor: float = 1.0,
+        road_condition: str = "good",
+        elevation_loss_m: float = 0.0,
+        planned_distance_km: float = 142.0,
     ) -> Dict[str, Any]:
         DrivingBehaviourService._validate_inputs(
             vehicle_id=vehicle_id,
@@ -186,23 +192,30 @@ class DrivingBehaviourService:
         else:
             driving_style = "Aggressive"
 
-        # Personalized Range Adjustment Multiplier & Driving Energy Consumption (Wh/km)
-        raw_multiplier = 1.0 + ((efficiency_score - 78.0) / 100.0) * 0.45
-        range_multiplier = round(max(0.76, min(1.10, raw_multiplier)), 3)
-
-        effective_base_eff = rated_efficiency_km_kwh
-        if historical_efficiency_km_kwh is not None:
-            effective_base_eff = round((historical_efficiency_km_kwh * 0.65) + (rated_efficiency_km_kwh * 0.35), 2)
+        effective_base_eff = (
+            round((historical_efficiency_km_kwh * 0.65) + (rated_efficiency_km_kwh * 0.35), 2)
+            if historical_efficiency_km_kwh is not None
+            else rated_efficiency_km_kwh
+        )
 
         baseline_range = RangeService.estimate_range(
             battery_capacity_kwh=battery_capacity_kwh,
             current_soc_percent=current_soc_percent,
-            vehicle_efficiency_km_kwh=effective_base_eff,
+            vehicle_efficiency_km_kwh=rated_efficiency_km_kwh,
+            weather_factor=weather_factor,
             safety_reserve_percent=safety_reserve_percent,
+            temperature_c=temperature_c,
+            elevation_loss_m=elevation_loss_m,
+            soh_percent=soh_percent,
+            driving_behaviour_score=efficiency_score,
+            historical_efficiency_km_kwh=historical_efficiency_km_kwh,
+            planned_distance_km=planned_distance_km,
+            road_condition=road_condition,
         )
-        personalized_efficiency = round(effective_base_eff * range_multiplier, 2)
-        personalized_range_km = round(baseline_range["estimated_realistic_range_km"] * range_multiplier, 1)
-        range_delta_km = round(personalized_range_km - baseline_range["estimated_realistic_range_km"], 1)
+        range_multiplier = baseline_range["driving_multiplier"]
+        personalized_efficiency = baseline_range["effective_efficiency_km_kwh"]
+        personalized_range_km = baseline_range["personalised_estimated_range_km"]
+        range_delta_km = baseline_range["driving_behaviour_range_delta_km"]
 
         baseline_wh_km = round(1000.0 / max(effective_base_eff, 0.5), 1)
         driving_wh_km = round(1000.0 / max(personalized_efficiency, 0.5), 1)
@@ -331,12 +344,22 @@ class DrivingBehaviourService:
                 else "Sustained high-speed cruising increases aerodynamic drag quadratically.",
             },
             "personalized_range": {
-                "baseline_realistic_range_km": baseline_range["estimated_realistic_range_km"],
+                "baseline_realistic_range_km": baseline_range["baseline_estimated_range_km"],
                 "personalized_range_km": personalized_range_km,
+                "safe_reachable_range_km": baseline_range["safe_reachable_range_km"],
+                "predicted_arrival_soc_percent": baseline_range["predicted_arrival_soc_percent"],
+                "safety_reserve_percent": baseline_range["safety_reserve_percent"],
+                "evaluated_distance_km": baseline_range["evaluated_distance_km"],
+                "soh_percent": baseline_range["soh_percent"],
                 "range_delta_km": range_delta_km,
                 "range_multiplier": range_multiplier,
                 "rated_efficiency_km_kwh": rated_efficiency_km_kwh,
                 "projected_efficiency_km_kwh": personalized_efficiency,
+                "range_confidence_percent": baseline_range["range_confidence_percent"],
+                "range_confidence_label": baseline_range["range_confidence_label"],
+                "data_mode": baseline_range["data_mode"],
+                "range_explanation": baseline_range["range_explanation"],
+                "impact_breakdown": baseline_range["impact_breakdown"],
             },
             "insights": insights,
         }

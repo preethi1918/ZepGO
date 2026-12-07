@@ -21,6 +21,12 @@ class RangePredictRequest(BaseModel):
     temperature_c: Optional[float] = Field(None, ge=-40, le=65)
     elevation_loss_m: float = Field(0.0, ge=0, le=5000)
     regen_level: Literal["off", "low", "standard", "high"] = "standard"
+    soh_percent: float = Field(100.0, ge=50.0, le=100.0)
+    driving_behaviour_score: Optional[float] = Field(None, ge=0.0, le=100.0)
+    historical_efficiency_km_kwh: Optional[float] = Field(None, ge=1.0, le=15.0)
+    planned_distance_km: Optional[float] = Field(None, gt=0, le=2000)
+    road_condition: Literal["good", "congested", "poor", "wet", "slippery", "waterlogged"] = "good"
+    elevation_gain_m: float = Field(0.0, ge=0, le=5000)
 
 class EnergyPredictRequest(BaseModel):
     distance_km: float = Field(142.0, gt=0)
@@ -81,7 +87,13 @@ def predict_range(payload: RangePredictRequest):
             safety_reserve_percent=payload.safety_reserve_percent,
             temperature_c=payload.temperature_c,
             elevation_loss_m=payload.elevation_loss_m,
-            regen_level=payload.regen_level
+            regen_level=payload.regen_level,
+            soh_percent=payload.soh_percent,
+            driving_behaviour_score=payload.driving_behaviour_score,
+            historical_efficiency_km_kwh=payload.historical_efficiency_km_kwh,
+            planned_distance_km=payload.planned_distance_km,
+            road_condition=payload.road_condition,
+            elevation_gain_m=payload.elevation_gain_m,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

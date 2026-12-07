@@ -22,6 +22,12 @@ class DrivingBehaviourAnalyzeRequest(BaseModel):
     safety_reserve_percent: float = Field(18.0, ge=5, le=50)
     historical_efficiency_km_kwh: Optional[float] = Field(None, ge=1.0, le=15.0)
     telemetry_available: Optional[bool] = None
+    soh_percent: float = Field(100.0, ge=50.0, le=100.0)
+    temperature_c: Optional[float] = Field(None, ge=-40.0, le=65.0)
+    weather_factor: float = Field(1.0, ge=0.5, le=2.0)
+    road_condition: Literal["good", "congested", "poor", "wet", "slippery", "waterlogged"] = "good"
+    elevation_loss_m: float = Field(0.0, ge=0.0, le=5000.0)
+    planned_distance_km: float = Field(142.0, gt=0.0, le=2000.0)
 
 
 @router.post("/analyze")
@@ -43,6 +49,12 @@ def analyze_driving_behaviour(payload: DrivingBehaviourAnalyzeRequest):
             safety_reserve_percent=payload.safety_reserve_percent,
             historical_efficiency_km_kwh=payload.historical_efficiency_km_kwh,
             telemetry_available=payload.telemetry_available,
+            soh_percent=payload.soh_percent,
+            temperature_c=payload.temperature_c,
+            weather_factor=payload.weather_factor,
+            road_condition=payload.road_condition,
+            elevation_loss_m=payload.elevation_loss_m,
+            planned_distance_km=payload.planned_distance_km,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
