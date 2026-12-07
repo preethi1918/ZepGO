@@ -268,6 +268,7 @@ Visual previews of the ZepGO light-theme SaaS interface can be captured from the
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) — System architecture & charger ranking math
 - [API_DOCUMENTATION.md](API_DOCUMENTATION.md) — Complete REST API specification
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Production deployment guide (Vercel + Render / Docker)
 - [ML_DOCUMENTATION.md](ML_DOCUMENTATION.md) — ML models, features, and training guide
 - [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md) — Data models & entity schemas
 - [FEATURES.md](FEATURES.md) — Feature implementation status matrix

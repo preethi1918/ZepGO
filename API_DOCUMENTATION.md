@@ -9,15 +9,21 @@ Base URL: `http://127.0.0.1:8000`
 ## 1. System & Health
 
 ### `GET /health`
-Returns the operational status of the ZepGO API and mock data layer.
+Returns liveness, environment, and default safety reserve status (`18.0%`).
 - **Response `200 OK`**:
 ```json
 {
   "status": "healthy",
   "service": "zepgo-backend",
-  "database": "sample-data-layer-active"
+  "version": "1.0.0",
+  "environment": "production",
+  "database": "sample-data-layer-active",
+  "safety_reserve_default_percent": 18.0
 }
 ```
+
+### `GET /ready`
+Verifies ML model artifacts (`xgboost_energy_predictor`, `isolation_forest_anomaly_detector`, `maintenance_isolation_forest`), core JSON data stores, and external API configuration flags. Returns `200 OK` when ready (`503` if degraded).
 
 ### `GET /`
 Returns platform metadata and ML engine operational status.
