@@ -17,6 +17,7 @@ except ImportError:
 MODEL_DIR = os.path.dirname(os.path.abspath(__file__))
 XGB_MODEL_PATH = os.path.join(MODEL_DIR, "xgb_energy_model.json")
 ISO_MODEL_PATH = os.path.join(MODEL_DIR, "isolation_forest.joblib")
+MAINT_ISO_MODEL_PATH = os.path.join(MODEL_DIR, "maintenance_isolation_forest.joblib")
 
 def train_and_save_models():
     print("=" * 60)
@@ -76,6 +77,27 @@ def train_and_save_models():
     
     joblib.dump(iso_forest, ISO_MODEL_PATH)
     print(f"Saved Isolation Forest to: {ISO_MODEL_PATH}")
+
+    # 4. Train Multivariate Maintenance Isolation Forest
+    # Features: [efficiency_ratio, thermal_delta_c, aux_load_kw, regen_efficiency_percent]
+    print("\nTraining Multivariate Maintenance Isolation Forest...")
+    rng = np.random.default_rng(42)
+    n_maint = 2500
+    eff_ratio = np.clip(rng.normal(1.0, 0.08, n_maint), 0.78, 1.24)
+    thermal_delta = np.clip(rng.normal(6.5, 3.0, n_maint), 0.0, 16.0)
+    aux_load = np.clip(rng.normal(1.5, 0.5, n_maint), 0.3, 3.2)
+    regen_eff = np.clip(rng.normal(66.0, 7.0, n_maint), 45.0, 82.0)
+    X_maint = np.column_stack([eff_ratio, thermal_delta, aux_load, regen_eff])
+
+    maint_iso = IsolationForest(
+        n_estimators=120,
+        contamination=0.02,
+        random_state=42
+    )
+    maint_iso.fit(X_maint)
+    joblib.dump(maint_iso, MAINT_ISO_MODEL_PATH)
+    print(f"Saved Maintenance Isolation Forest to: {MAINT_ISO_MODEL_PATH}")
+
     print("=" * 60)
     print("ML Engine Artifacts successfully generated.")
     return model, iso_forest

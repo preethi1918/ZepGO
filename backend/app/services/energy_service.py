@@ -2,6 +2,7 @@ from typing import Dict, Any
 from ..utils.calculations import calculate_expected_energy, calculate_arrival_soc
 from ..ml.predict import predict_energy_consumption
 from ..ml.isolation_forest import detect_anomaly
+from .regen_service import RegenService
 
 class EnergyService:
     @staticmethod
@@ -16,11 +17,17 @@ class EnergyService:
         elevation_gain_m: float = 120.0,
         rain_level_mm: float = 0.0,
         temperature_c: float = 29.0,
-        ac_enabled: bool = True
+        ac_enabled: bool = True,
+        elevation_loss_m: float = 0.0,
+        include_regen: bool = True,
+        curb_weight_kg: float = 1400.0,
+        road_condition: str = "good",
+        num_stops: int = 1,
+        regen_level: str = "standard"
     ) -> Dict[str, Any]:
         ac_factor = 1.08 if ac_enabled else 1.0
         
-        # 1. Deterministic baseline
+        # 1. Deterministic baseline (gross traction + HVAC + uphill, no regen)
         deterministic_energy = calculate_expected_energy(
             distance_km=distance_km,
             vehicle_efficiency=vehicle_efficiency_km_kwh,
@@ -31,7 +38,7 @@ class EnergyService:
             ac_factor=ac_factor
         )
         
-        # 2. XGBoost ML Prediction
+        # 2. XGBoost ML Prediction (gross energy before regenerative recovery)
         ml_result = predict_energy_consumption(
             soc_percent=current_soc_percent,
             distance_km=distance_km,
@@ -41,13 +48,32 @@ class EnergyService:
             temperature_c=temperature_c,
             rain_level_mm=rain_level_mm,
             elevation_gain_m=elevation_gain_m,
-            num_stops=1
+            num_stops=num_stops
         )
         
-        # Combined expected energy (favoring ML model with physical consistency check)
-        predicted_energy = ml_result["predicted_energy_kwh"]
-        if abs(predicted_energy - deterministic_energy) > (deterministic_energy * 0.35):
-            predicted_energy = round((predicted_energy + deterministic_energy) / 2.0, 2)
+        # Combined gross expected energy (favoring ML model with physical consistency check)
+        gross_energy = ml_result["predicted_energy_kwh"]
+        if abs(gross_energy - deterministic_energy) > (deterministic_energy * 0.35):
+            gross_energy = round((gross_energy + deterministic_energy) / 2.0, 2)
+
+        # 3. Regenerative Braking Intelligence (applied ONCE to gross energy to prevent double counting)
+        regen_info = RegenService.estimate_recovery(
+            gross_energy_kwh=gross_energy,
+            distance_km=distance_km,
+            current_soc_percent=current_soc_percent,
+            battery_capacity_kwh=battery_capacity_kwh,
+            vehicle_efficiency_km_kwh=vehicle_efficiency_km_kwh,
+            elevation_loss_m=elevation_loss_m,
+            avg_speed_kmh=avg_speed_kmh,
+            traffic_factor=traffic_factor,
+            num_stops=num_stops,
+            curb_weight_kg=curb_weight_kg,
+            rain_level_mm=rain_level_mm,
+            road_condition=road_condition,
+            regen_level=regen_level
+        )
+
+        predicted_energy = regen_info["net_energy_kwh"] if include_regen else round(gross_energy, 2)
             
         arrival_soc = calculate_arrival_soc(
             current_soc=current_soc_percent,
@@ -55,7 +81,7 @@ class EnergyService:
             battery_capacity_kwh=battery_capacity_kwh
         )
         
-        # 3. Anomaly Detection check
+        # 4. Anomaly Detection check
         anomaly_check = detect_anomaly(
             observed_distance_km=distance_km,
             observed_energy_kwh=predicted_energy,
@@ -64,11 +90,13 @@ class EnergyService:
         
         return {
             "predicted_energy_consumption_kwh": predicted_energy,
+            "gross_energy_consumption_kwh": round(gross_energy, 2),
             "deterministic_baseline_kwh": deterministic_energy,
             "expected_arrival_soc_percent": arrival_soc,
             "prediction_confidence_percent": ml_result["confidence_percent"],
             "prediction_confidence_label": ml_result["confidence_label"],
             "ml_model_used": ml_result["model_name"],
+            "regen_intelligence": regen_info,
             "anomaly_telemetry": anomaly_check,
             "parameters": {
                 "distance_km": distance_km,
@@ -78,6 +106,8 @@ class EnergyService:
                 "traffic_factor": traffic_factor,
                 "weather_factor": weather_factor,
                 "elevation_gain_m": elevation_gain_m,
-                "ac_enabled": ac_enabled
+                "elevation_loss_m": elevation_loss_m,
+                "ac_enabled": ac_enabled,
+                "include_regen": include_regen
             }
         }

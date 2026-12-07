@@ -88,10 +88,15 @@ class RouteService:
         warnings: List[str] = []
 
         for opt in raw_options:
-            # Predict energy using EnergyService (Deterministic + ML XGBoost)
+            # Predict energy using EnergyService (Deterministic + ML XGBoost + Regen Intelligence)
             dist = opt["distance_km"]
             speed = opt.get("recommended_speed_kmh", 75.0)
             elev = opt.get("elevation_gain_m", 150)
+            elev_loss = (
+                request.elevation_loss_m
+                if request.elevation_loss_m is not None
+                else opt.get("elevation_loss_m", 60)
+            )
 
             energy_res = EnergyService.predict_energy(
                 distance_km=dist,
@@ -102,10 +107,16 @@ class RouteService:
                 traffic_factor=request.traffic_factor,
                 weather_factor=request.weather_factor,
                 elevation_gain_m=elev,
-                ac_enabled=request.ac_enabled
+                ac_enabled=request.ac_enabled,
+                elevation_loss_m=elev_loss,
+                include_regen=True,
+                curb_weight_kg=float(vehicle.curb_weight_kg or 1400),
+                regen_level=request.regen_level
             )
 
             exp_energy = energy_res["predicted_energy_consumption_kwh"]
+            gross_energy = energy_res["gross_energy_consumption_kwh"]
+            regen_info = energy_res["regen_intelligence"]
             arrival_soc = energy_res["expected_arrival_soc_percent"]
 
             # Charging Requirement logic
@@ -152,8 +163,12 @@ class RouteService:
                     duration_minutes=opt["duration_minutes"],
                     duration_formatted=opt["duration_formatted"],
                     elevation_gain_m=elev,
+                    elevation_loss_m=int(elev_loss),
                     toll_cost=opt.get("toll_cost", 180.0),
                     energy_consumption_kwh=exp_energy,
+                    gross_energy_consumption_kwh=gross_energy,
+                    regen_recovered_kwh=regen_info["total_recovered_kwh"],
+                    regen_intelligence=regen_info,
                     arrival_soc_percent=arrival_soc,
                     charging_required=req_charging,
                     charging_status=status_code,
