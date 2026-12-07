@@ -199,12 +199,16 @@ export interface HazardAnalyzeRequest {
   destination: string;
   temperature_c?: number;
   rainfall_mm_hr?: number;
+  rain_duration_hours?: number;
+  humidity_percent?: number;
   wind_speed_kmh?: number;
   visibility_km?: number;
   road_condition: 'good' | 'congested' | 'poor';
   flood_risk_reported: boolean;
   base_energy_kwh: number;
   use_live_apis?: boolean;
+  elevation_gain_m?: number;
+  elevation_loss_m?: number;
 }
 
 export interface HazardAlertItem {
@@ -219,9 +223,27 @@ export interface HazardAnalyzeResponse {
   origin: string;
   destination: string;
   overall_hazard_level: 'LOW' | 'MEDIUM' | 'HIGH';
+  overall_safety_score?: number;
+  weather_risk_score?: number;
+  weather_safety_score?: number;
+  weather_risk_band?: string;
+  road_hazard_assessment?: {
+    road_risk_score: number;
+    road_safety_score: number;
+    is_slippery_surface: boolean;
+    is_waterlogged_risk: boolean;
+    is_steep_terrain: boolean;
+    confidence_percent: number;
+    confidence_label: string;
+    data_source: string;
+    live_road_closures_available: boolean;
+  };
   weather_snapshot: {
     temperature_c: number;
     rainfall_mm_hr: number;
+    rain_duration_hours?: number;
+    cumulative_rain_mm?: number;
+    humidity_percent?: number;
     wind_speed_kmh: number;
     visibility_km: number;
     road_condition: string;
@@ -233,6 +255,7 @@ export interface HazardAnalyzeResponse {
     weather_energy_multiplier: number;
     adjusted_energy_kwh: number;
     energy_increase_percent: number;
+    weather_range_impact_percent?: number;
     breakdown: {
       rain_factor: number;
       thermal_hvac_factor: number;
@@ -469,6 +492,10 @@ export interface RouteComparisonItem {
   energy_consumption_kwh: number;
   net_efficiency_km_kwh: number;
   energy_efficiency_rank: number;
+  safety_score?: number;
+  hazard_level?: string;
+  high_risk_segments_count?: number;
+  safety_rationale?: string;
   expected_arrival_soc: number;
   safety_reserve_percent: number;
   segments_count: number;
@@ -481,6 +508,15 @@ export interface RouteCompareResponse {
   destination: string;
   safety_reserve_percent: number;
   most_energy_efficient_route_id: string;
+  safest_route_id?: string;
+  shortest_route_id?: string;
+  safer_alternative_recommendation?: {
+    recommended_route_id: string;
+    recommended_route_name: string;
+    safety_score: number;
+    primary_safety_score: number;
+    reason: string;
+  } | null;
   comparison_matrix: RouteComparisonItem[];
 }
 
@@ -492,6 +528,11 @@ export async function fetchRouteComparison(payload: {
   traffic_factor?: number;
   ac_enabled?: boolean;
   regen_level?: 'off' | 'low' | 'standard' | 'high';
+  rainfall_mm_hr?: number;
+  temperature_c?: number;
+  wind_speed_kmh?: number;
+  visibility_km?: number;
+  road_condition?: 'good' | 'congested' | 'poor';
 }) {
   return apiRequest<RouteCompareResponse>('/api/route/compare', {
     method: 'POST',
