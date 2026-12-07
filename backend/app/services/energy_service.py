@@ -193,6 +193,15 @@ class EnergyService:
             "prediction_confidence_percent": ml_result["confidence_percent"],
             "prediction_confidence_label": ml_result["confidence_label"],
             "ml_model_used": ml_result["model_name"],
+            "model_explainability": {
+                "model_version": ml_result.get("model_version", "3.2.0"),
+                "inference_mode": ml_result.get("inference_mode", "xgboost_primary"),
+                "is_fallback": ml_result.get("is_fallback", False),
+                "data_provenance": ml_result.get("data_provenance"),
+                "confidence_limitations": ml_result.get("confidence_limitations"),
+                "prediction_factors": ml_result.get("prediction_factors", []),
+                "feature_order": ml_result.get("feature_order", []),
+            },
             "regen_intelligence": regen_info,
             "anomaly_telemetry": anomaly_check,
             "parameters": {

@@ -1,7 +1,12 @@
+import logging
+import math
 import os
 import joblib
 import numpy as np
 from typing import Dict, Any
+
+logger = logging.getLogger("zepgo.ml.isolation_forest")
+IFOREST_VERSION = "1.0.0"
 
 MODEL_DIR = os.path.dirname(os.path.abspath(__file__))
 ISO_MODEL_PATH = os.path.join(MODEL_DIR, "isolation_forest.joblib")
@@ -15,7 +20,8 @@ def get_isolation_forest_model():
     if _iso_model is None and os.path.exists(ISO_MODEL_PATH):
         try:
             _iso_model = joblib.load(ISO_MODEL_PATH)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load Isolation Forest model: %s", exc)
             _iso_model = None
     return _iso_model
 
@@ -24,7 +30,8 @@ def get_maintenance_isolation_forest_model():
     if _maint_iso_model is None and os.path.exists(MAINT_ISO_MODEL_PATH):
         try:
             _maint_iso_model = joblib.load(MAINT_ISO_MODEL_PATH)
-        except Exception:
+        except Exception as exc:
+            logger.warning("Failed to load Maintenance Isolation Forest model: %s", exc)
             _maint_iso_model = None
     return _maint_iso_model
 
@@ -39,6 +46,8 @@ def detect_anomaly(
     Flags: "Unusual energy consumption detected."
     Possible causes: Heavy traffic, Low tyre pressure, Extreme weather, Aggressive driving, Sensor issue.
     """
+    if any(math.isnan(v) or math.isinf(v) for v in (observed_distance_km, observed_energy_kwh, expected_efficiency)):
+        raise ValueError("Anomaly detection inputs must be finite numbers.")
     if observed_energy_kwh <= 0 or observed_distance_km <= 0:
         return {
             "is_anomaly": False,
@@ -92,7 +101,8 @@ def detect_anomaly(
         "expected_efficiency_km_kwh": round(expected_efficiency, 2),
         "anomaly_score": round(score, 3),
         "flag_message": flag_message,
-        "possible_causes": possible_causes
+        "possible_causes": possible_causes,
+        "model_version": IFOREST_VERSION,
     }
 
 
