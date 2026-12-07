@@ -32,6 +32,57 @@ class BatteryHealthService:
     """AI-informed Battery State of Health (SOH), degradation, and thermal impact predictor."""
 
     @staticmethod
+    def validate_inputs(
+        battery_capacity_kwh: Optional[float],
+        efficiency_km_kwh: Optional[float],
+        vehicle_age_months: float,
+        odometer_km: float,
+        charge_cycles: Optional[int],
+        fast_charge_ratio_percent: float,
+        avg_ambient_temp_c: float,
+        avg_depth_of_discharge_percent: float,
+        high_soc_storage_percent: float,
+        battery_chemistry: str,
+        historical_soh_readings: Optional[List[float]],
+    ) -> str:
+        """Validates all Battery Health inputs and returns normalized chemistry."""
+        if not isinstance(battery_chemistry, str) or not battery_chemistry.strip():
+            raise ValueError("battery_chemistry must be one of: NMC, LFP, NCA.")
+        chemistry_norm = battery_chemistry.strip().upper()
+        if chemistry_norm not in CHEMISTRY_PARAMS:
+            raise ValueError(
+                f"Unsupported battery_chemistry '{battery_chemistry}'. Supported chemistries: NMC, LFP, NCA."
+            )
+
+        if battery_capacity_kwh is not None and (math.isnan(battery_capacity_kwh) or battery_capacity_kwh <= 0 or battery_capacity_kwh > 250):
+            raise ValueError("battery_capacity_kwh must be > 0 and <= 250 kWh.")
+        if efficiency_km_kwh is not None and (math.isnan(efficiency_km_kwh) or efficiency_km_kwh <= 0 or efficiency_km_kwh > 15):
+            raise ValueError("efficiency_km_kwh must be > 0 and <= 15 km/kWh.")
+        if vehicle_age_months < 0 or vehicle_age_months > 240:
+            raise ValueError("vehicle_age_months must be between 0 and 240.")
+        if odometer_km < 0 or odometer_km > 1_000_000:
+            raise ValueError("odometer_km must be between 0 and 1,000,000 km.")
+        if charge_cycles is not None and (charge_cycles < 0 or charge_cycles > 10_000):
+            raise ValueError("charge_cycles must be between 0 and 10,000.")
+        if not (0.0 <= fast_charge_ratio_percent <= 100.0):
+            raise ValueError("fast_charge_ratio_percent must be between 0 and 100.")
+        if not (-40.0 <= avg_ambient_temp_c <= 70.0):
+            raise ValueError("avg_ambient_temp_c must be between -40 and 70 °C.")
+        if not (5.0 <= avg_depth_of_discharge_percent <= 100.0):
+            raise ValueError("avg_depth_of_discharge_percent must be between 5 and 100.")
+        if not (0.0 <= high_soc_storage_percent <= 100.0):
+            raise ValueError("high_soc_storage_percent must be between 0 and 100.")
+
+        if historical_soh_readings is not None:
+            for idx, reading in enumerate(historical_soh_readings):
+                if reading is None or math.isnan(float(reading)) or not (0.0 <= float(reading) <= 100.0):
+                    raise ValueError(
+                        f"historical_soh_readings[{idx}]={reading} is invalid; each SOH reading must be between 0 and 100%."
+                    )
+
+        return chemistry_norm
+
+    @staticmethod
     def _resolve_vehicle_specs(
         vehicle_id: str,
         battery_capacity_kwh: Optional[float],
@@ -148,12 +199,24 @@ class BatteryHealthService:
         battery_chemistry: str = "NMC",
         historical_soh_readings: Optional[List[float]] = None,
     ) -> Dict[str, Any]:
+        chemistry_norm = BatteryHealthService.validate_inputs(
+            battery_capacity_kwh=battery_capacity_kwh,
+            efficiency_km_kwh=efficiency_km_kwh,
+            vehicle_age_months=vehicle_age_months,
+            odometer_km=odometer_km,
+            charge_cycles=charge_cycles,
+            fast_charge_ratio_percent=fast_charge_ratio_percent,
+            avg_ambient_temp_c=avg_ambient_temp_c,
+            avg_depth_of_discharge_percent=avg_depth_of_discharge_percent,
+            high_soc_storage_percent=high_soc_storage_percent,
+            battery_chemistry=battery_chemistry,
+            historical_soh_readings=historical_soh_readings,
+        )
         specs = BatteryHealthService._resolve_vehicle_specs(
             vehicle_id, battery_capacity_kwh, efficiency_km_kwh
         )
         original_cap = specs["capacity_kwh"]
         eff = specs["efficiency_km_kwh"]
-        chemistry_norm = battery_chemistry.upper() if battery_chemistry.upper() in CHEMISTRY_PARAMS else "NMC"
         params = CHEMISTRY_PARAMS[chemistry_norm]
 
         # Cycle tracking: prefer explicit BMS charge_cycles when available
