@@ -1,5 +1,5 @@
 import math
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 from ..utils.calculations import calculate_arrival_soc
 
 
@@ -114,9 +114,13 @@ class RegenService:
         regen_level: str = "standard",
         temperature_c: float = 29.0,
         weather_factor: float = 1.0,
+        max_regen_power_kw: float = 55.0,
+        nominal_voltage: int = 320,
+        vehicle_regen_efficiency: Optional[float] = None,
     ) -> Dict[str, Any]:
         """
         Calculates recovered energy from elevation descent and braking decelerations.
+        Enforces motor kW limits, battery pack headroom, SOC, thermal, and traction limits.
         Gross energy must NOT already have regen subtracted; net energy subtracts it once.
         """
         RegenService._validate_inputs(
@@ -129,17 +133,33 @@ class RegenService:
             avg_speed_kmh=avg_speed_kmh,
             num_stops=num_stops,
         )
+        if math.isnan(max_regen_power_kw) or max_regen_power_kw <= 0.0 or max_regen_power_kw > 350.0:
+            raise ValueError("max_regen_power_kw must be > 0 and <= 350 kW.")
+        if vehicle_regen_efficiency is not None and (
+            math.isnan(vehicle_regen_efficiency) or not (0.30 <= vehicle_regen_efficiency <= 0.85)
+        ):
+            raise ValueError("vehicle_regen_efficiency must be between 0.30 and 0.85.")
 
         gross = float(gross_energy_kwh)
         mode = regen_level.lower() if regen_level.lower() in REGEN_MODE_EFFICIENCY else "standard"
-        base_capture_eff = REGEN_MODE_EFFICIENCY[mode]
+        base_capture_eff = (
+            0.0
+            if mode == "off"
+            else (
+                float(vehicle_regen_efficiency)
+                if vehicle_regen_efficiency is not None
+                else REGEN_MODE_EFFICIENCY[mode]
+            )
+        )
 
+        # Higher pack voltage reduces I^2*R drivetrain losses during high-current regen
+        voltage_factor = 1.04 if nominal_voltage >= 700 else (1.01 if nominal_voltage >= 380 else 1.0)
         soc_taper = RegenService._soc_acceptance_factor(current_soc_percent)
         temp_taper = RegenService._temperature_acceptance_factor(temperature_c)
         road_taper = RegenService._road_traction_factor(road_condition, rain_level_mm, weather_factor)
         grade_info = RegenService._grade_efficiency_factor(elevation_loss_m, distance_km)
 
-        effective_regen_eff = base_capture_eff * soc_taper * temp_taper * road_taper
+        effective_regen_eff = min(0.85, base_capture_eff * voltage_factor * soc_taper * temp_taper * road_taper)
 
         # 1. Downhill potential energy recovery: E = m * g * dh / 3.6e6
         total_mass_kg = max(900.0, curb_weight_kg) + 150.0
@@ -155,12 +175,23 @@ class RegenService:
         raw_braking_kwh = total_decel_events * kinetic_per_stop_kwh * effective_regen_eff
         braking_regen_kwh = min(raw_braking_kwh, gross * 0.14)
 
-        # Combined recovery capped at 30% of gross energy
-        total_recovered_kwh = min(downhill_regen_kwh + braking_regen_kwh, gross * 0.30)
+        # 3. Enforce vehicle motor/inverter kW cap, pack headroom, and 30% gross physical cap
+        trip_hours = max(distance_km / max(avg_speed_kmh, 15.0), 0.05)
+        # Active regen occurs across descent share + stop decelerations (at least 6% of trip window)
+        active_regen_hours = max(0.02, trip_hours * min(0.45, 0.08 + (elevation_loss_m / 2500.0)))
+        power_limit_kwh = round(max_regen_power_kw * active_regen_hours, 2)
+        pack_headroom_kwh = round(max(0.0, battery_capacity_kwh * ((100.0 - current_soc_percent) / 100.0)), 2)
 
-        raw_sum = downhill_regen_kwh + braking_regen_kwh
-        if raw_sum > 0 and total_recovered_kwh < raw_sum:
-            scale = total_recovered_kwh / raw_sum
+        uncapped_sum = downhill_regen_kwh + braking_regen_kwh
+        gross_cap_kwh = gross * 0.30
+        effective_ceiling = min(gross_cap_kwh, power_limit_kwh, pack_headroom_kwh)
+        total_recovered_kwh = min(uncapped_sum, effective_ceiling)
+
+        capped_by_headroom = uncapped_sum > pack_headroom_kwh and pack_headroom_kwh <= min(gross_cap_kwh, power_limit_kwh)
+        capped_by_motor_power = uncapped_sum > power_limit_kwh and power_limit_kwh <= min(gross_cap_kwh, pack_headroom_kwh)
+
+        if uncapped_sum > 0 and total_recovered_kwh < uncapped_sum:
+            scale = total_recovered_kwh / uncapped_sum
             downhill_regen_kwh *= scale
             braking_regen_kwh *= scale
 
@@ -220,6 +251,16 @@ class RegenService:
             "road_traction_factor": road_taper,
             "grade_percent": grade_info["grade_percent"],
             "soc_limitation_reason": soc_limitation_reason,
+            "vehicle_limits_applied": {
+                "max_regen_power_kw": round(max_regen_power_kw, 1),
+                "nominal_voltage": int(nominal_voltage),
+                "voltage_efficiency_factor": voltage_factor,
+                "pack_headroom_kwh": pack_headroom_kwh,
+                "power_limit_kwh": power_limit_kwh,
+                "effective_regen_efficiency": round(effective_regen_eff, 3),
+                "capped_by_headroom": capped_by_headroom,
+                "capped_by_motor_power": capped_by_motor_power,
+            },
             "recovery_explanation": recovery_explanation,
             "arrival_soc_without_regen_percent": arrival_without_regen,
             "arrival_soc_with_regen_percent": arrival_with_regen,
