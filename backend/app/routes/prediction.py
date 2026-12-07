@@ -41,6 +41,9 @@ class EnergyPredictRequest(BaseModel):
     num_stops: int = Field(1, ge=0, le=200)
     regen_level: Literal["off", "low", "standard", "high"] = "standard"
     safety_reserve_percent: float = Field(18.0, ge=5.0, le=50.0)
+    max_regen_power_kw: float = Field(55.0, gt=0, le=350)
+    nominal_voltage: int = Field(320, ge=100, le=1000)
+    vehicle_regen_efficiency: Optional[float] = Field(None, ge=0.3, le=0.85)
 
 class RegenAnalyzeRequest(BaseModel):
     distance_km: float = Field(142.0, gt=0, le=2000)
@@ -104,7 +107,10 @@ def predict_energy(payload: EnergyPredictRequest):
             road_condition=payload.road_condition,
             num_stops=payload.num_stops,
             regen_level=payload.regen_level,
-            safety_reserve_percent=payload.safety_reserve_percent
+            safety_reserve_percent=payload.safety_reserve_percent,
+            max_regen_power_kw=payload.max_regen_power_kw,
+            nominal_voltage=payload.nominal_voltage,
+            vehicle_regen_efficiency=payload.vehicle_regen_efficiency
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc

@@ -1,5 +1,5 @@
 import math
-from typing import Dict, Any
+from typing import Dict, Any, Optional
 from ..utils.calculations import (
     calculate_available_energy,
     calculate_expected_energy,
@@ -31,7 +31,10 @@ class EnergyService:
         road_condition: str = "good",
         num_stops: int = 1,
         regen_level: str = "standard",
-        safety_reserve_percent: float = 18.0
+        safety_reserve_percent: float = 18.0,
+        max_regen_power_kw: float = 55.0,
+        nominal_voltage: int = 320,
+        vehicle_regen_efficiency: Optional[float] = None
     ) -> Dict[str, Any]:
         if math.isnan(distance_km) or distance_km <= 0.0:
             raise ValueError("distance_km must be greater than 0.")
@@ -41,6 +44,10 @@ class EnergyService:
             raise ValueError("battery_capacity_kwh must be greater than 0.")
         if math.isnan(vehicle_efficiency_km_kwh) or vehicle_efficiency_km_kwh <= 0.0:
             raise ValueError("vehicle_efficiency_km_kwh must be greater than 0.")
+        if math.isnan(elevation_gain_m) or elevation_gain_m < 0.0:
+            raise ValueError("elevation_gain_m must be >= 0.")
+        if math.isnan(elevation_loss_m) or elevation_loss_m < 0.0:
+            raise ValueError("elevation_loss_m must be >= 0.")
         if math.isnan(safety_reserve_percent) or not (5.0 <= safety_reserve_percent <= 50.0):
             raise ValueError("safety_reserve_percent must be between 5 and 50.")
 
@@ -95,10 +102,16 @@ class EnergyService:
             curb_weight_kg=curb_weight_kg,
             rain_level_mm=rain_level_mm,
             road_condition=road_condition,
-            regen_level=regen_level
+            regen_level=regen_level,
+            temperature_c=temperature_c,
+            weather_factor=effective_weather_factor,
+            max_regen_power_kw=max_regen_power_kw,
+            nominal_voltage=nominal_voltage,
+            vehicle_regen_efficiency=vehicle_regen_efficiency,
         )
 
         predicted_energy = regen_info["net_energy_kwh"] if include_regen else round(gross_energy, 2)
+        net_efficiency = round(distance_km / max(predicted_energy, 0.05), 2)
 
         available_energy = calculate_available_energy(battery_capacity_kwh, current_soc_percent)
         arrival_soc = calculate_arrival_soc(
@@ -136,6 +149,7 @@ class EnergyService:
         return {
             "predicted_energy_consumption_kwh": predicted_energy,
             "gross_energy_consumption_kwh": round(gross_energy, 2),
+            "net_efficiency_km_kwh": net_efficiency,
             "deterministic_baseline_kwh": deterministic_energy,
             "available_energy_kwh": available_energy,
             "energy_deficit_kwh": energy_deficit_kwh,

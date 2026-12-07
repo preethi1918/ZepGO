@@ -112,7 +112,10 @@ class RouteService:
                 elevation_loss_m=elev_loss,
                 include_regen=True,
                 curb_weight_kg=float(vehicle.curb_weight_kg or 1400),
-                regen_level=request.regen_level
+                regen_level=request.regen_level,
+                safety_reserve_percent=request.safety_reserve_percent,
+                max_regen_power_kw=float(min(150.0, max(35.0, vehicle.max_charging_speed * 0.9))),
+                nominal_voltage=int(vehicle.nominal_voltage or 320),
             )
 
             exp_energy = energy_res["predicted_energy_consumption_kwh"]
