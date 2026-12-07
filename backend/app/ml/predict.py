@@ -92,10 +92,11 @@ def predict_energy_consumption(
         try:
             df_input = pd.DataFrame([input_dict])[FEATURE_COLUMNS]
             pred_kwh = float(model.predict(df_input)[0])
-            # For very short trips (<15 km) or extreme low/high efficiency outside training band,
-            # scale cleanly if XGBoost saturates on training bounds.
-            if distance_km < 15.0 or vehicle_efficiency_km_kwh < 4.5 or vehicle_efficiency_km_kwh > 8.0:
-                analytical_kwh = (base_kwh * float(traffic_level) * speed_factor * temp_factor * rain_factor) + elevation_kwh
+            analytical_kwh = (base_kwh * float(traffic_level) * speed_factor * temp_factor * rain_factor) + elevation_kwh
+            if distance_km < 15.0:
+                # Below XGBoost's 15-350 km training domain, use analytical EV physics directly
+                pred_kwh = analytical_kwh
+            elif vehicle_efficiency_km_kwh < 4.5 or vehicle_efficiency_km_kwh > 8.0:
                 pred_kwh = (pred_kwh * 0.35) + (analytical_kwh * 0.65)
             pred_kwh = max(round(pred_kwh, 2), min_plausible_kwh)
             
