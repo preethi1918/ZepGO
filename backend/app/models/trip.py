@@ -30,6 +30,9 @@ class RouteOption(BaseModel):
     gross_energy_consumption_kwh: Optional[float] = None
     regen_recovered_kwh: float = 0.0
     regen_intelligence: Optional[dict] = None
+    segments_analysis: List[dict] = []
+    net_efficiency_km_kwh: Optional[float] = None
+    energy_efficiency_rank: int = 1
     arrival_soc_percent: float
     charging_required: bool
     charging_status: str  # "NO_CHARGING_NEEDED" | "CHARGING_RECOMMENDED" | "CHARGING_REQUIRED"

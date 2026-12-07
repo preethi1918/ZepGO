@@ -7,6 +7,7 @@ from ..models.trip import TripPlanRequest, RouteOption, TripPlanResponse, Recalc
 from ..models.vehicle import Vehicle
 from .range_service import RangeService
 from .energy_service import EnergyService
+from .regen_service import RegenService
 from .charging_service import ChargingService
 from .risk_service import RiskService
 from ..utils.calculations import determine_charging_requirement, calculate_arrival_soc
@@ -118,6 +119,15 @@ class RouteService:
             gross_energy = energy_res["gross_energy_consumption_kwh"]
             regen_info = energy_res["regen_intelligence"]
             arrival_soc = energy_res["expected_arrival_soc_percent"]
+            segments_analysis = RegenService.analyze_route_segments(
+                distance_km=dist,
+                gross_energy_kwh=gross_energy,
+                regen_info=regen_info,
+                elevation_gain_m=elev,
+                elevation_loss_m=elev_loss,
+                waypoints=opt.get("waypoints", []),
+            )
+            net_eff_km_kwh = round(dist / max(exp_energy, 0.1), 2)
 
             # Charging Requirement logic
             status_code, req_charging, status_reason = determine_charging_requirement(
@@ -169,6 +179,8 @@ class RouteService:
                     gross_energy_consumption_kwh=gross_energy,
                     regen_recovered_kwh=regen_info["total_recovered_kwh"],
                     regen_intelligence=regen_info,
+                    segments_analysis=segments_analysis,
+                    net_efficiency_km_kwh=net_eff_km_kwh,
                     arrival_soc_percent=arrival_soc,
                     charging_required=req_charging,
                     charging_status=status_code,
@@ -181,6 +193,15 @@ class RouteService:
                     description=opt.get("description", "")
                 )
             )
+
+        # Rank routes by net energy efficiency (highest km/kWh first) without altering primary corridor order
+        sorted_by_eff = sorted(
+            processed_options,
+            key=lambda r: (r.net_efficiency_km_kwh or 0.0, -r.energy_consumption_kwh),
+            reverse=True,
+        )
+        for rank_idx, route_opt in enumerate(sorted_by_eff, start=1):
+            route_opt.energy_efficiency_rank = rank_idx
 
         # Smart warnings
         primary = processed_options[0]

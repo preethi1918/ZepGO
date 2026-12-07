@@ -32,27 +32,38 @@ def compare_routes(payload: TripPlanRequest):
     all_routes = [plan.primary_route] + plan.alternative_routes
     comparisons = []
     for r in all_routes:
+        regen = r.regen_intelligence or {}
         comparisons.append({
             "id": r.id,
             "name": r.name,
             "type": r.type,
             "distance_km": r.distance_km,
             "duration": r.duration_formatted,
+            "gross_energy_kwh": r.gross_energy_consumption_kwh or r.energy_consumption_kwh,
+            "regen_recovered_kwh": r.regen_recovered_kwh,
+            "recovery_share_percent": regen.get("recovery_share_percent", 0.0),
             "energy_consumption_kwh": r.energy_consumption_kwh,
+            "net_efficiency_km_kwh": r.net_efficiency_km_kwh or round(r.distance_km / max(r.energy_consumption_kwh, 0.1), 2),
+            "energy_efficiency_rank": r.energy_efficiency_rank,
             "expected_arrival_soc": r.arrival_soc_percent,
+            "safety_reserve_percent": plan.safety_reserve_percent,
+            "segments_count": len(r.segments_analysis),
             "toll_cost_inr": r.toll_cost,
             "charging_stops_count": 1 if r.charging_required else 0,
             "risk_level": r.risk_level,
             "recommended_charger_name": r.recommended_charger.station.name if r.recommended_charger else "None needed",
             "tradeoff_explanation": (
-                "Saves 20 mins with standard charging speed" if r.type == "fastest" else
-                "Conserves 2.2 kWh battery with gentler cruising profile" if r.type == "energy_efficient" else
+                f"Fastest option; recovers {r.regen_recovered_kwh:.2f} kWh via regen" if r.type == "fastest" else
+                f"Highest energy efficiency ({r.net_efficiency_km_kwh or 0:.2f} km/kWh net) saving {r.regen_recovered_kwh:.2f} kWh via regen" if r.type == "energy_efficient" else
                 "Ensures maximum buffer with redundant DC charging hubs every 45 km"
             )
         })
+    most_eff = min(all_routes, key=lambda item: item.energy_efficiency_rank)
     return {
         "origin": payload.origin,
         "destination": payload.destination,
+        "safety_reserve_percent": plan.safety_reserve_percent,
+        "most_energy_efficient_route_id": most_eff.id,
         "comparison_matrix": comparisons
     }
 

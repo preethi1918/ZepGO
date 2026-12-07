@@ -268,3 +268,88 @@ class RegenService:
             "double_counting_prevented": True,
             "notes": notes,
         }
+
+    @staticmethod
+    def analyze_route_segments(
+        distance_km: float,
+        gross_energy_kwh: float,
+        regen_info: Dict[str, Any],
+        elevation_gain_m: float,
+        elevation_loss_m: float,
+        waypoints: Optional[List[List[float]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Decomposes a route into corridor terrain segments and distributes gross energy,
+        elevation deltas, and recovered regenerative energy proportionally without double counting.
+        """
+        if waypoints and len(waypoints) >= 2:
+            raw_lengths = []
+            for idx in range(len(waypoints) - 1):
+                lat1, lon1 = waypoints[idx][0], waypoints[idx][1]
+                lat2, lon2 = waypoints[idx + 1][0], waypoints[idx + 1][1]
+                seg_len = math.hypot(lat2 - lat1, lon2 - lon1)
+                raw_lengths.append(max(seg_len, 1e-4))
+            total_raw = sum(raw_lengths)
+            weights = [l / total_raw for l in raw_lengths]
+        else:
+            weights = [0.34, 0.33, 0.33]
+
+        n = len(weights)
+        # Deterministic terrain profile distribution across segments:
+        # early-mid segments carry slightly more uphill climb; mid-late segments carry downhill recovery
+        gain_weights = [max(0.05, 1.0 - (i / max(n, 1)) * 0.45) for i in range(n)]
+        loss_weights = [max(0.05, 0.55 + (i / max(n, 1)) * 0.45) for i in range(n)]
+        gain_sum = sum(gain_weights)
+        loss_sum = sum(loss_weights)
+        gain_fracs = [g / gain_sum for g in gain_weights]
+        loss_fracs = [l / loss_sum for l in loss_weights]
+
+        total_downhill = float(regen_info.get("downhill_recovery_kwh", 0.0))
+        total_braking = float(regen_info.get("braking_recovery_kwh", 0.0))
+        total_recovered = float(regen_info.get("total_recovered_kwh", 0.0))
+
+        segments: List[Dict[str, Any]] = []
+        acc_dist = 0.0
+        acc_gross = 0.0
+        acc_rec = 0.0
+
+        for idx in range(n):
+            is_last = idx == n - 1
+            seg_dist = round(distance_km - acc_dist, 1) if is_last else round(distance_km * weights[idx], 1)
+            seg_gross = round(gross_energy_kwh - acc_gross, 2) if is_last else round(gross_energy_kwh * weights[idx], 2)
+
+            seg_gain = round(elevation_gain_m * gain_fracs[idx], 1)
+            seg_loss = round(elevation_loss_m * loss_fracs[idx], 1)
+
+            if is_last:
+                seg_recovered = round(max(0.0, total_recovered - acc_rec), 2)
+            else:
+                seg_downhill = total_downhill * loss_fracs[idx]
+                seg_braking = total_braking * weights[idx]
+                seg_recovered = round(min(seg_gross * 0.45, seg_downhill + seg_braking), 2)
+
+            seg_net = max(0.0, round(seg_gross - seg_recovered, 2))
+            acc_dist += seg_dist
+            acc_gross += seg_gross
+            acc_rec += seg_recovered
+
+            if seg_loss > seg_gain * 1.15 and seg_loss >= 20.0:
+                terrain = "Downhill Descent"
+            elif seg_gain > seg_loss * 1.25 and seg_gain >= 30.0:
+                terrain = "Uphill Climb"
+            else:
+                terrain = "Rolling / Mixed"
+
+            segments.append({
+                "segment_index": idx + 1,
+                "label": f"Segment {idx + 1}",
+                "distance_km": seg_dist,
+                "elevation_gain_m": seg_gain,
+                "elevation_loss_m": seg_loss,
+                "terrain_profile": terrain,
+                "gross_energy_kwh": seg_gross,
+                "recovered_kwh": seg_recovered,
+                "net_energy_kwh": seg_net,
+            })
+
+        return segments
