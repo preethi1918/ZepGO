@@ -29,22 +29,22 @@ ZepGO addresses this with a dual-stage ML architecture:
 
 | Feature | Type | Range / Units | Description |
 |---|---|---|---|
-| `battery_capacity_kwh` | Float | 15.0 – 120.0 kWh | Gross battery pack capacity |
-| `battery_soc_percent` | Float | 5.0 – 100.0 % | Initial State of Charge at trip departure |
-| `distance_km` | Float | 5.0 – 600.0 km | Corridor distance between origin and destination |
-| `vehicle_efficiency_km_per_kwh` | Float | 3.5 – 9.0 km/kWh | OEM rated vehicle efficiency |
-| `average_speed_kmh` | Float | 30.0 – 125.0 km/h | Expected cruising velocity |
-| `traffic_factor` | Float | 1.0 – 2.0 | Congestion multiplier (stop-and-go idle draw) |
-| `temperature_celsius` | Float | 10.0 – 46.0 °C | Ambient temperature (HVAC thermal load) |
-| `rain_factor` | Float | 1.0 – 1.4 | Road wetness and hydroplaning rolling resistance |
-| `elevation_gain_m` | Float | 0.0 – 2500.0 m | Cumulative ascent along highway topography |
+| `soc_percent` | Float | 20.0 – 100.0 % | Initial State of Charge at trip departure |
+| `distance_km` | Float | 15.0 – 350.0 km | Corridor distance between origin and destination |
+| `vehicle_efficiency_km_kwh` | Float | 5.8 – 7.2 km/kWh | OEM rated vehicle efficiency |
+| `avg_speed_kmh` | Float | 40.0 – 105.0 km/h | Expected cruising velocity |
+| `traffic_level` | Float | 1.0 – 1.6 | Congestion multiplier (stop-and-go idle draw) |
+| `temperature_c` | Float | 15.0 – 42.0 °C | Ambient temperature (HVAC thermal load) |
+| `rain_level_mm` | Float | 0.0 – 25.0 mm | Rainfall / road wetness intensity |
+| `elevation_gain_m` | Float | 0.0 – 600.0 m | Cumulative ascent along highway topography |
+| `num_stops` | Integer | 0 – 10+ | Expected stop/start deceleration cycles |
 
 ### 2.3 Hyperparameters
 ```python
 xgb_params = {
-    "n_estimators": 120,
+    "n_estimators": 180,
     "max_depth": 5,
-    "learning_rate": 0.08,
+    "learning_rate": 0.06,
     "subsample": 0.85,
     "colsample_bytree": 0.85,
     "random_state": 42
@@ -53,19 +53,31 @@ xgb_params = {
 
 ---
 
-## 3. Isolation Forest Anomaly Detector
+## 3. Isolation Forest Anomaly Detectors
 
-### 3.1 Model Artifact
+### 3.1 Univariate Consumption Anomaly Detector
 - **File**: `backend/app/ml/isolation_forest.joblib`
-- **Framework**: `sklearn.ensemble.IsolationForest`
-- **Contamination Rate**: `0.05` (5% expected anomaly threshold)
+- **Framework**: `sklearn.ensemble.IsolationForest` (`n_estimators=100`, `contamination=0.01`)
+- **Feature**: `observed_efficiency_km_kwh` (normal highway range 4.8–7.4 km/kWh; flags outliers below 3.5 km/kWh or above 9.2 km/kWh).
 
-### 3.2 Purpose & Logic
-The Isolation Forest continuously evaluates trip efficiency metrics ($km/kWh$) relative to the vehicle's standard operating envelope.
-- Normal highway efficiency for Indian passenger EVs (Nexon EV, ZS EV, XUV400): **$4.8\text{ to }7.4\text{ km/kWh}$**.
-- When observed consumption drops below **$3.5\text{ km/kWh}$**, the system scores an anomaly.
-- **User Explanation**: Rather than claiming mechanical defects with false certainty, ZepGO displays:
-  > *"Unusual energy consumption detected. Possible causes: Heavy traffic, low tyre pressure, extreme headwind, or aggressive driving."*
+### 3.2 Multivariate Predictive Maintenance Anomaly Detector
+- **File**: `backend/app/ml/maintenance_isolation_forest.joblib`
+- **Framework**: `sklearn.ensemble.IsolationForest` (`n_estimators=120`, `contamination=0.02`)
+- **Features (4 Inputs)**:
+  1. `efficiency_ratio` (`observed_efficiency / expected_efficiency`)
+  2. `thermal_delta_c` (`battery_temp_c - ambient_temp_c`)
+  3. `aux_load_kw` (continuous auxiliary/HVAC draw)
+  4. `regen_efficiency_percent` (regenerative braking capture percentage)
+- **Diagnostic Guardrail**: Never asserts mechanical hardware faults for unmeasured sensors; missing optional telemetry is explicitly reported as `not_provided`.
+
+---
+
+## 4. Regenerative Braking Intelligence (Single-Pass Net Energy)
+
+To avoid double-counting recovered energy:
+1. XGBoost (`predict_energy_consumption`) predicts **gross traction + HVAC + uphill energy** (`gross_energy_kwh`) with zero regen credit subtracted.
+2. `RegenService.estimate_recovery` computes downhill potential energy recovery ($m \cdot g \cdot \Delta h_{\text{loss}} \cdot \eta_{\text{regen}}$) and deceleration braking recovery, tapered by high-SOC acceptance (above 85% SOC) and wet/poor road traction.
+3. Net trip energy is computed once: `net_energy_kwh = max(0.5, gross_energy_kwh - total_recovered_kwh)`, capped at 30% max recovery of gross demand.
 
 ---
 

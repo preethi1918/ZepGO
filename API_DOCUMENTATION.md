@@ -220,3 +220,22 @@ Returns nearby cafes, restrooms, restaurants, and convenience stores within walk
 
 ### `POST /api/sos`
 Dispatches roadside assistance for battery exhaustion, flat tyre, breakdown, or accidents without calling emergency services without confirmation.
+
+---
+
+## 8. Advanced AI Intelligence Endpoints
+
+### `POST /api/battery-health/analyze` & `GET /api/battery-health/summary/{vehicle_id}`
+Estimates Battery State of Health (SOH), calendar/cycle/fast-charge/thermal degradation breakdown, cycle tracking, temperature impact, and 5-year capacity/range projections. Clearly sets `is_simulated: true` and `data_lineage_notice` when historical BMS readings are absent.
+
+### `POST /api/regen/analyze`
+Models downhill elevation-loss energy recovery and deceleration braking recovery, applying recovered energy once to gross XGBoost/physics demand (`net_energy_kwh = gross_energy_kwh - total_recovered_kwh`) to avoid double counting.
+
+### `POST /api/maintenance/diagnose`
+Runs univariate and multivariate `IsolationForest` anomaly detection on observed efficiency and optional vehicle telemetry (`battery_temp_c`, `tire_pressure_psi`, `cell_voltage_delta_mv`, `regen_efficiency_percent`, `auxiliary_load_kw`). Tracks `telemetry_coverage` (`measured` vs `not_provided`) and never fabricates unmeasured mechanical faults.
+
+### `POST /api/hazards/analyze`
+Evaluates rainfall, extreme temperature, visibility, wind, road condition, and documented flood-prone corridor advisories. Uses OpenWeather/Google Maps APIs when configured and clearly reports manual/baseline data sources when API keys are not provisioned. Returns weather energy multiplier and safer route guidance.
+
+### `POST /api/driving-behaviour/analyze`
+Scores acceleration smoothness, braking/regen capture, and speed consistency to compute an energy efficiency score/grade (`A+`–`D`), coaching insights, and personalized range adjustment (`baseline_realistic_range_km` vs `personalized_range_km`). Clearly labels `input_mode` (`telemetry`, `manual`, or `demo`).
