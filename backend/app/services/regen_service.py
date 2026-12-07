@@ -1,4 +1,5 @@
-from typing import Any, Dict
+import math
+from typing import Any, Dict, List
 from ..utils.calculations import calculate_arrival_soc
 
 
@@ -18,6 +19,34 @@ class RegenService:
     """
 
     @staticmethod
+    def _validate_inputs(
+        gross_energy_kwh: float,
+        distance_km: float,
+        current_soc_percent: float,
+        battery_capacity_kwh: float,
+        vehicle_efficiency_km_kwh: float,
+        elevation_loss_m: float,
+        avg_speed_kmh: float,
+        num_stops: int,
+    ) -> None:
+        if math.isnan(gross_energy_kwh) or gross_energy_kwh < 0.0:
+            raise ValueError("gross_energy_kwh must be >= 0.")
+        if math.isnan(distance_km) or distance_km <= 0.0:
+            raise ValueError("distance_km must be > 0.")
+        if math.isnan(current_soc_percent) or not (0.0 <= current_soc_percent <= 100.0):
+            raise ValueError("current_soc_percent must be between 0 and 100.")
+        if math.isnan(battery_capacity_kwh) or battery_capacity_kwh <= 0.0:
+            raise ValueError("battery_capacity_kwh must be > 0.")
+        if math.isnan(vehicle_efficiency_km_kwh) or vehicle_efficiency_km_kwh <= 0.0:
+            raise ValueError("vehicle_efficiency_km_kwh must be > 0.")
+        if math.isnan(elevation_loss_m) or elevation_loss_m < 0.0 or elevation_loss_m > 10_000.0:
+            raise ValueError("elevation_loss_m must be between 0 and 10,000 meters.")
+        if math.isnan(avg_speed_kmh) or avg_speed_kmh <= 0.0:
+            raise ValueError("avg_speed_kmh must be > 0.")
+        if num_stops < 0:
+            raise ValueError("num_stops must be >= 0.")
+
+    @staticmethod
     def _soc_acceptance_factor(current_soc_percent: float) -> float:
         """High SOC packs taper regenerative charging current to protect cells."""
         if current_soc_percent >= 95.0:
@@ -29,12 +58,44 @@ class RegenService:
         return 1.0
 
     @staticmethod
-    def _road_traction_factor(road_condition: str, rain_level_mm: float) -> float:
-        if road_condition == "poor" or rain_level_mm >= 15.0:
+    def _temperature_acceptance_factor(temperature_c: float) -> float:
+        """Cold and overheated batteries limit allowable regenerative charging current."""
+        if temperature_c <= 0.0:
+            return 0.35
+        if temperature_c <= 8.0:
+            return 0.60
+        if temperature_c <= 15.0:
+            return 0.85
+        if temperature_c >= 43.0:
             return 0.72
-        if rain_level_mm >= 3.0 or road_condition == "congested":
+        if temperature_c >= 38.0:
+            return 0.88
+        return 1.0
+
+    @staticmethod
+    def _road_traction_factor(road_condition: str, rain_level_mm: float, weather_factor: float = 1.0) -> float:
+        road_norm = road_condition.lower().strip() if road_condition else "good"
+        if road_norm == "poor" or rain_level_mm >= 15.0 or weather_factor >= 1.3:
+            return 0.72
+        if rain_level_mm >= 3.0 or road_norm == "congested" or weather_factor >= 1.12:
             return 0.86
         return 1.0
+
+    @staticmethod
+    def _grade_efficiency_factor(elevation_loss_m: float, distance_km: float) -> Dict[str, float]:
+        """Models how average downhill grade influences net gravitational recovery efficiency."""
+        if elevation_loss_m <= 0.0:
+            return {"grade_percent": 0.0, "grade_factor": 1.0}
+        grade_pct = (elevation_loss_m / max(distance_km * 1000.0, 1.0)) * 100.0
+        # Gentle grades (<0.3%) lose more energy to rolling/aero drag; 1.5-8% descents recover cleanly
+        if grade_pct < 0.3:
+            factor = 0.85
+        elif grade_pct <= 8.0:
+            factor = 1.0
+        else:
+            # Very steep descents (>8%) see higher friction-brake blending
+            factor = 0.90
+        return {"grade_percent": round(grade_pct, 2), "grade_factor": factor}
 
     @staticmethod
     def estimate_recovery(
@@ -51,40 +112,52 @@ class RegenService:
         rain_level_mm: float = 0.0,
         road_condition: str = "good",
         regen_level: str = "standard",
+        temperature_c: float = 29.0,
+        weather_factor: float = 1.0,
     ) -> Dict[str, Any]:
         """
         Calculates recovered energy from elevation descent and braking decelerations.
         Gross energy must NOT already have regen subtracted; net energy subtracts it once.
         """
-        gross = max(0.0, float(gross_energy_kwh))
+        RegenService._validate_inputs(
+            gross_energy_kwh=gross_energy_kwh,
+            distance_km=distance_km,
+            current_soc_percent=current_soc_percent,
+            battery_capacity_kwh=battery_capacity_kwh,
+            vehicle_efficiency_km_kwh=vehicle_efficiency_km_kwh,
+            elevation_loss_m=elevation_loss_m,
+            avg_speed_kmh=avg_speed_kmh,
+            num_stops=num_stops,
+        )
+
+        gross = float(gross_energy_kwh)
         mode = regen_level.lower() if regen_level.lower() in REGEN_MODE_EFFICIENCY else "standard"
         base_capture_eff = REGEN_MODE_EFFICIENCY[mode]
 
         soc_taper = RegenService._soc_acceptance_factor(current_soc_percent)
-        road_taper = RegenService._road_traction_factor(road_condition, rain_level_mm)
-        effective_regen_eff = base_capture_eff * soc_taper * road_taper
+        temp_taper = RegenService._temperature_acceptance_factor(temperature_c)
+        road_taper = RegenService._road_traction_factor(road_condition, rain_level_mm, weather_factor)
+        grade_info = RegenService._grade_efficiency_factor(elevation_loss_m, distance_km)
+
+        effective_regen_eff = base_capture_eff * soc_taper * temp_taper * road_taper
 
         # 1. Downhill potential energy recovery: E = m * g * dh / 3.6e6
-        total_mass_kg = max(900.0, curb_weight_kg) + 150.0  # vehicle + typical payload
-        potential_kwh = (total_mass_kg * 9.81 * max(0.0, elevation_loss_m)) / 3_600_000.0
-        downhill_regen_kwh = potential_kwh * effective_regen_eff
+        total_mass_kg = max(900.0, curb_weight_kg) + 150.0
+        potential_kwh = (total_mass_kg * 9.81 * elevation_loss_m) / 3_600_000.0
+        downhill_regen_kwh = potential_kwh * effective_regen_eff * grade_info["grade_factor"]
 
         # 2. Deceleration / Braking kinetic recovery
-        # Kinetic events come from planned stops + traffic speed-oscillation cycles
         speed_ms = max(avg_speed_kmh, 15.0) / 3.6
         kinetic_per_stop_kwh = (0.5 * total_mass_kg * (speed_ms ** 2)) / 3_600_000.0
         traffic_decel_cycles = max(0.0, (traffic_factor - 1.0) * (distance_km / 14.0))
         total_decel_events = max(0.0, float(num_stops) * 0.8 + traffic_decel_cycles)
 
-        # Typical city/mixed braking contributes modest recovery; expressway cruising has fewer events
         raw_braking_kwh = total_decel_events * kinetic_per_stop_kwh * effective_regen_eff
-        # Realistic physical ceiling: braking recovery alone cannot exceed 14% of gross traction energy
         braking_regen_kwh = min(raw_braking_kwh, gross * 0.14)
 
-        # Combined recovery capped at 30% of gross energy for physical realism
+        # Combined recovery capped at 30% of gross energy
         total_recovered_kwh = min(downhill_regen_kwh + braking_regen_kwh, gross * 0.30)
 
-        # Re-scale components proportionally if total hit the 30% cap
         raw_sum = downhill_regen_kwh + braking_regen_kwh
         if raw_sum > 0 and total_recovered_kwh < raw_sum:
             scale = total_recovered_kwh / raw_sum
@@ -95,24 +168,43 @@ class RegenService:
         braking_regen_kwh = round(braking_regen_kwh, 2)
         total_recovered_kwh = round(downhill_regen_kwh + braking_regen_kwh, 2)
 
-        net_energy_kwh = max(0.5, round(gross - total_recovered_kwh, 2)) if gross > 0 else 0.0
-        recovered_range_km = round(total_recovered_kwh * max(vehicle_efficiency_km_kwh, 1.0), 1)
+        net_energy_kwh = max(0.05, round(gross - total_recovered_kwh, 2)) if gross > 0 else 0.0
+        recovered_range_km = round(total_recovered_kwh * vehicle_efficiency_km_kwh, 1)
         recovery_share_percent = round((total_recovered_kwh / gross) * 100.0, 1) if gross > 0 else 0.0
 
         arrival_without_regen = calculate_arrival_soc(current_soc_percent, gross, battery_capacity_kwh)
         arrival_with_regen = calculate_arrival_soc(current_soc_percent, net_energy_kwh, battery_capacity_kwh)
 
-        notes = []
-        if soc_taper < 1.0:
+        notes: List[str] = []
+        soc_limitation_reason = "Full charge acceptance window active."
+        if mode == "off":
+            soc_limitation_reason = "Regenerative braking is turned OFF by driver setting."
+            notes.append(soc_limitation_reason)
+        elif soc_taper < 1.0:
+            soc_limitation_reason = (
+                f"High SOC ({current_soc_percent:.0f}%) tapers regenerative acceptance to {int(soc_taper * 100)}% to protect battery cells."
+            )
+            notes.append(soc_limitation_reason)
+        if temp_taper < 1.0:
             notes.append(
-                f"Regenerative acceptance tapered to {int(soc_taper * 100)}% because current SOC ({current_soc_percent:.0f}%) is near full charge."
+                f"Ambient/pack temperature ({temperature_c:.0f}°C) tapers regen current acceptance to {int(temp_taper * 100)}%."
             )
         if road_taper < 1.0:
-            notes.append("Regen strength slightly moderated due to wet/poor surface traction limits.")
-        if elevation_loss_m >= 100.0:
-            notes.append(f"Route includes {elevation_loss_m:.0f} m descent yielding {downhill_regen_kwh:.2f} kWh downhill recovery.")
+            notes.append(
+                f"Road traction / weather limits regen capture to {int(road_taper * 100)}% to preserve stability."
+            )
+        if elevation_loss_m >= 50.0 and mode != "off":
+            notes.append(
+                f"Route includes {elevation_loss_m:.0f} m descent (avg {grade_info['grade_percent']:.2f}% grade) yielding {downhill_regen_kwh:.2f} kWh downhill recovery."
+            )
         if not notes:
             notes.append("Standard regenerative braking profile active with full battery charge acceptance.")
+
+        recovery_explanation = (
+            f"Recovered {total_recovered_kwh:.2f} kWh ({recovery_share_percent:.1f}% of {gross:.2f} kWh gross demand): "
+            f"{downhill_regen_kwh:.2f} kWh from elevation descent and {braking_regen_kwh:.2f} kWh from deceleration braking, "
+            f"adding +{recovered_range_km:.1f} km range."
+        )
 
         return {
             "regen_level": mode,
@@ -124,7 +216,11 @@ class RegenService:
             "recovered_range_km": recovered_range_km,
             "recovery_share_percent": recovery_share_percent,
             "soc_acceptance_factor": soc_taper,
+            "temperature_acceptance_factor": temp_taper,
             "road_traction_factor": road_taper,
+            "grade_percent": grade_info["grade_percent"],
+            "soc_limitation_reason": soc_limitation_reason,
+            "recovery_explanation": recovery_explanation,
             "arrival_soc_without_regen_percent": arrival_without_regen,
             "arrival_soc_with_regen_percent": arrival_with_regen,
             "soc_gain_percent": round(arrival_with_regen - arrival_without_regen, 1),
