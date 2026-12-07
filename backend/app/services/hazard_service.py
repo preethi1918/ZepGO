@@ -101,6 +101,8 @@ class HazardService:
         humidity_percent: Optional[float],
         rain_duration_hours: float,
         base_energy_kwh: float,
+        elevation_gain_m: float = 150.0,
+        elevation_loss_m: float = 60.0,
     ) -> None:
         if not origin or not origin.strip():
             raise ValueError("origin must be a non-empty location string.")
@@ -120,6 +122,10 @@ class HazardService:
             raise ValueError("rain_duration_hours must be between 0.1 and 48 hours.")
         if math.isnan(base_energy_kwh) or base_energy_kwh <= 0.0 or base_energy_kwh > 500.0:
             raise ValueError("base_energy_kwh must be > 0 and <= 500 kWh.")
+        if math.isnan(elevation_gain_m) or elevation_gain_m < 0.0 or elevation_gain_m > 10_000.0:
+            raise ValueError("elevation_gain_m must be between 0 and 10,000 meters.")
+        if math.isnan(elevation_loss_m) or elevation_loss_m < 0.0 or elevation_loss_m > 10_000.0:
+            raise ValueError("elevation_loss_m must be between 0 and 10,000 meters.")
 
     @staticmethod
     def _compute_weather_risk_score(
@@ -182,6 +188,69 @@ class HazardService:
         }
 
     @staticmethod
+    def _compute_road_risk_assessment(
+        road_condition: str,
+        rain_mm_hr: float,
+        cumulative_rain_mm: float,
+        temp_c: float,
+        humidity_percent: float,
+        visibility_km: float,
+        elevation_gain_m: float,
+        elevation_loss_m: float,
+        flood_risk_reported: bool,
+        weather_source: str,
+    ) -> Dict[str, Any]:
+        road_norm = road_condition.lower().strip()
+        road_score = 0.0
+
+        if road_norm == "poor":
+            road_score += 28.0
+        elif road_norm == "congested":
+            road_score += 12.0
+
+        # Slippery surface / waterlogging risk
+        is_slippery = rain_mm_hr >= 3.0 or (humidity_percent >= 90.0 and temp_c <= 12.0) or (road_norm == "poor" and rain_mm_hr > 0.0)
+        is_waterlogged = cumulative_rain_mm >= 18.0 or (rain_mm_hr >= 10.0 and road_norm == "poor") or flood_risk_reported
+        if is_slippery:
+            road_score += 18.0 if rain_mm_hr >= 7.5 else 10.0
+        if is_waterlogged:
+            road_score += 24.0
+
+        # Steep terrain risk (compounded on slippery surfaces)
+        is_steep = elevation_gain_m >= 400.0 or elevation_loss_m >= 350.0
+        if is_steep:
+            road_score += 22.0 if is_slippery else 12.0
+
+        if visibility_km < 1.5:
+            road_score += 14.0
+
+        clamped_road_risk = round(min(100.0, max(0.0, road_score)), 1)
+        if weather_source == "openweather_live":
+            confidence = 90
+            conf_label = "High (Live OpenWeather + Corridor Profile)"
+            source_tag = "openweather_live_plus_corridor_metadata"
+        elif weather_source == "manual_input":
+            confidence = 78
+            conf_label = "Moderate (User/Manual Telemetry + Corridor Metadata)"
+            source_tag = "manual_input_plus_corridor_metadata"
+        else:
+            confidence = 64
+            conf_label = "Baseline Estimate (No Live External Feed)"
+            source_tag = "baseline_fallback_no_live_feed"
+
+        return {
+            "road_risk_score": clamped_road_risk,
+            "road_safety_score": round(100.0 - clamped_road_risk, 1),
+            "is_slippery_surface": is_slippery,
+            "is_waterlogged_risk": is_waterlogged,
+            "is_steep_terrain": is_steep,
+            "confidence_percent": confidence,
+            "confidence_label": conf_label,
+            "data_source": source_tag,
+            "live_road_closures_available": False,
+        }
+
+    @staticmethod
     def analyze_hazards(
         origin: str = "Salem",
         destination: str = "Coimbatore",
@@ -195,6 +264,8 @@ class HazardService:
         flood_risk_reported: bool = False,
         base_energy_kwh: float = 20.8,
         use_live_apis: bool = True,
+        elevation_gain_m: float = 150.0,
+        elevation_loss_m: float = 60.0,
     ) -> Dict[str, Any]:
         HazardService._validate_inputs(
             origin=origin,
@@ -206,6 +277,8 @@ class HazardService:
             humidity_percent=humidity_percent,
             rain_duration_hours=rain_duration_hours,
             base_energy_kwh=base_energy_kwh,
+            elevation_gain_m=elevation_gain_m,
+            elevation_loss_m=elevation_loss_m,
         )
         ow_key = os.getenv("OPENWEATHER_API_KEY")
         gm_key = os.getenv("GOOGLE_MAPS_API_KEY")
@@ -250,6 +323,18 @@ class HazardService:
             wind_kmh=wind,
             visibility_km=vis,
             humidity_percent=humidity,
+        )
+        road_assessment = HazardService._compute_road_risk_assessment(
+            road_condition=road_condition,
+            rain_mm_hr=rain,
+            cumulative_rain_mm=weather_risk["cumulative_rain_mm"],
+            temp_c=temp,
+            humidity_percent=humidity,
+            visibility_km=vis,
+            elevation_gain_m=elevation_gain_m,
+            elevation_loss_m=elevation_loss_m,
+            flood_risk_reported=flood_risk_reported,
+            weather_source=weather_source,
         )
         alerts: List[Dict[str, Any]] = []
 
@@ -329,6 +414,30 @@ class HazardService:
                 "message": "Rough or damaged road surface reported, increasing rolling resistance and tyre impact risk.",
                 "recommended_action": "Reduce cruising speed and avoid sharp regenerative braking over potholes.",
             })
+        if road_assessment["is_waterlogged_risk"] and not any(a["type"] == "FLOOD_PRONE_CORRIDOR" for a in alerts):
+            alerts.append({
+                "type": "WATERLOGGED_ROAD_WARNING",
+                "severity": "HIGH" if weather_risk["cumulative_rain_mm"] >= 25.0 else "MEDIUM",
+                "title": "Waterlogged Road Advisory",
+                "message": f"Cumulative rain ({weather_risk['cumulative_rain_mm']} mm) or poor drainage raises standing-water risk.",
+                "recommended_action": "Avoid deep puddles (>15 cm) and reduce highway speeds to prevent aquaplaning.",
+            })
+        if road_assessment["is_slippery_surface"]:
+            alerts.append({
+                "type": "SLIPPERY_ROAD_CONDITION",
+                "severity": "MEDIUM" if rain < 15.0 else "HIGH",
+                "title": "Slippery Road Traction Warning",
+                "message": "Wet asphalt or condensation lowers tyre grip and increases braking distances.",
+                "recommended_action": "Lower regen strength slightly on curves and double following distance.",
+            })
+        if road_assessment["is_steep_terrain"]:
+            alerts.append({
+                "type": "STEEP_TERRAIN_RISK",
+                "severity": "HIGH" if road_assessment["is_slippery_surface"] else "MEDIUM",
+                "title": "Steep Gradient Uphill / Downhill Advisory",
+                "message": f"Route features +{elevation_gain_m:.0f} m ascent and -{elevation_loss_m:.0f} m descent.",
+                "recommended_action": "Control descent speed smoothly; wet steep descents reduce safe regenerative braking limits.",
+            })
 
         # Weather-based energy consumption adjustment (humidity & rain duration included)
         rain_mult = 1.0 + min(0.20, (rain / 25.0) * 0.14 + (max(0.0, weather_risk["cumulative_rain_mm"] - 15.0) / 100.0) * 0.04)
@@ -364,13 +473,20 @@ class HazardService:
                 "live_google_route": google_route_info,
             }
 
+        overall_safety_score = round(
+            (weather_risk["weather_safety_score"] * 0.52) + (road_assessment["road_safety_score"] * 0.48),
+            1,
+        )
+
         return {
             "origin": origin,
             "destination": destination,
             "overall_hazard_level": overall_hazard_level,
+            "overall_safety_score": overall_safety_score,
             "weather_risk_score": weather_risk["weather_risk_score"],
             "weather_safety_score": weather_risk["weather_safety_score"],
             "weather_risk_band": weather_risk["weather_risk_band"],
+            "road_hazard_assessment": road_assessment,
             "weather_snapshot": {
                 "temperature_c": round(temp, 1),
                 "rainfall_mm_hr": round(rain, 1),

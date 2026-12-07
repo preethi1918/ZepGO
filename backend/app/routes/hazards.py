@@ -19,6 +19,8 @@ class HazardAnalyzeRequest(BaseModel):
     flood_risk_reported: bool = False
     base_energy_kwh: float = Field(20.8, gt=0, le=500)
     use_live_apis: bool = True
+    elevation_gain_m: float = Field(150.0, ge=0, le=10_000)
+    elevation_loss_m: float = Field(60.0, ge=0, le=10_000)
 
 
 @router.post("/analyze")
@@ -37,6 +39,8 @@ def analyze_hazards(payload: HazardAnalyzeRequest):
             flood_risk_reported=payload.flood_risk_reported,
             base_energy_kwh=payload.base_energy_kwh,
             use_live_apis=payload.use_live_apis,
+            elevation_gain_m=payload.elevation_gain_m,
+            elevation_loss_m=payload.elevation_loss_m,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
