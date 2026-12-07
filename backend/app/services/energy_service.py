@@ -1,8 +1,15 @@
+import math
 from typing import Dict, Any
-from ..utils.calculations import calculate_expected_energy, calculate_arrival_soc
+from ..utils.calculations import (
+    calculate_available_energy,
+    calculate_expected_energy,
+    calculate_arrival_soc,
+    determine_charging_requirement,
+)
 from ..ml.predict import predict_energy_consumption
 from ..ml.isolation_forest import detect_anomaly
 from .regen_service import RegenService
+
 
 class EnergyService:
     @staticmethod
@@ -23,21 +30,39 @@ class EnergyService:
         curb_weight_kg: float = 1400.0,
         road_condition: str = "good",
         num_stops: int = 1,
-        regen_level: str = "standard"
+        regen_level: str = "standard",
+        safety_reserve_percent: float = 18.0
     ) -> Dict[str, Any]:
+        if math.isnan(distance_km) or distance_km <= 0.0:
+            raise ValueError("distance_km must be greater than 0.")
+        if math.isnan(current_soc_percent) or not (0.0 <= current_soc_percent <= 100.0):
+            raise ValueError("current_soc_percent must be between 0 and 100.")
+        if math.isnan(battery_capacity_kwh) or battery_capacity_kwh <= 0.0:
+            raise ValueError("battery_capacity_kwh must be greater than 0.")
+        if math.isnan(vehicle_efficiency_km_kwh) or vehicle_efficiency_km_kwh <= 0.0:
+            raise ValueError("vehicle_efficiency_km_kwh must be greater than 0.")
+        if math.isnan(safety_reserve_percent) or not (5.0 <= safety_reserve_percent <= 50.0):
+            raise ValueError("safety_reserve_percent must be between 5 and 50.")
+
         ac_factor = 1.08 if ac_enabled else 1.0
-        
-        # 1. Deterministic baseline (gross traction + HVAC + uphill, no regen)
+        temp_penalty = (
+            1.0 + min(0.24, (temperature_c - 32.0) * 0.011)
+            if temperature_c > 32.0
+            else (1.0 + min(0.32, (15.0 - temperature_c) * 0.011) if temperature_c < 15.0 else 1.0)
+        )
+        effective_weather_factor = round(max(weather_factor, temp_penalty), 3)
+
+        # 1. Deterministic baseline (gross traction + HVAC/temp + uphill, no regen)
         deterministic_energy = calculate_expected_energy(
             distance_km=distance_km,
             vehicle_efficiency=vehicle_efficiency_km_kwh,
             traffic_factor=traffic_factor,
-            weather_factor=weather_factor,
+            weather_factor=effective_weather_factor,
             elevation_factor=1.0 + (elevation_gain_m / 2500.0),
             speed_factor=1.0 + max(0.0, (avg_speed_kmh - 70.0) / 100.0) * 0.35,
             ac_factor=ac_factor
         )
-        
+
         # 2. XGBoost ML Prediction (gross energy before regenerative recovery)
         ml_result = predict_energy_consumption(
             soc_percent=current_soc_percent,
@@ -50,7 +75,7 @@ class EnergyService:
             elevation_gain_m=elevation_gain_m,
             num_stops=num_stops
         )
-        
+
         # Combined gross expected energy (favoring ML model with physical consistency check)
         gross_energy = ml_result["predicted_energy_kwh"]
         if abs(gross_energy - deterministic_energy) > (deterministic_energy * 0.35):
@@ -74,25 +99,57 @@ class EnergyService:
         )
 
         predicted_energy = regen_info["net_energy_kwh"] if include_regen else round(gross_energy, 2)
-            
+
+        available_energy = calculate_available_energy(battery_capacity_kwh, current_soc_percent)
         arrival_soc = calculate_arrival_soc(
             current_soc=current_soc_percent,
             energy_consumed_kwh=predicted_energy,
             battery_capacity_kwh=battery_capacity_kwh
         )
-        
+        energy_deficit_kwh = round(max(0.0, predicted_energy - available_energy), 2)
+        is_reachable = energy_deficit_kwh == 0.0 and arrival_soc > 0.0
+
+        decision_code, charging_required, decision_reason = determine_charging_requirement(
+            arrival_soc=arrival_soc,
+            safety_reserve=safety_reserve_percent,
+        )
+        reserve_margin = round(arrival_soc - safety_reserve_percent, 1)
+
         # 4. Anomaly Detection check
         anomaly_check = detect_anomaly(
             observed_distance_km=distance_km,
             observed_energy_kwh=predicted_energy,
             expected_efficiency=vehicle_efficiency_km_kwh
         )
-        
+
+        temp_warning = None
+        if temperature_c >= 38.0:
+            temp_warning = f"High ambient temperature ({temperature_c:.0f}°C) increases HVAC cooling demand and battery thermal stress."
+        elif temperature_c <= 8.0:
+            temp_warning = f"Cold ambient temperature ({temperature_c:.0f}°C) increases internal resistance and cabin heating energy."
+
+        explanation = (
+            f"Predicted gross demand is {round(gross_energy, 2)} kWh with {regen_info['total_recovered_kwh']} kWh "
+            f"regenerative recovery, resulting in {predicted_energy} kWh net energy ({decision_reason})"
+        )
+
         return {
             "predicted_energy_consumption_kwh": predicted_energy,
             "gross_energy_consumption_kwh": round(gross_energy, 2),
             "deterministic_baseline_kwh": deterministic_energy,
+            "available_energy_kwh": available_energy,
+            "energy_deficit_kwh": energy_deficit_kwh,
+            "is_reachable_without_charging": is_reachable,
             "expected_arrival_soc_percent": arrival_soc,
+            "arrival_soc_without_regen_percent": regen_info["arrival_soc_without_regen_percent"],
+            "safety_reserve_percent": safety_reserve_percent,
+            "reserve_margin_percent": reserve_margin,
+            "charging_decision": decision_code,
+            "charging_required": charging_required,
+            "charging_decision_reason": decision_reason,
+            "temperature_warning": temp_warning,
+            "prediction_explanation": explanation,
+            "energy_breakdown": ml_result.get("energy_breakdown", {}),
             "prediction_confidence_percent": ml_result["confidence_percent"],
             "prediction_confidence_label": ml_result["confidence_label"],
             "ml_model_used": ml_result["model_name"],
@@ -104,10 +161,12 @@ class EnergyService:
                 "vehicle_efficiency_km_kwh": vehicle_efficiency_km_kwh,
                 "avg_speed_kmh": avg_speed_kmh,
                 "traffic_factor": traffic_factor,
-                "weather_factor": weather_factor,
+                "weather_factor": effective_weather_factor,
                 "elevation_gain_m": elevation_gain_m,
                 "elevation_loss_m": elevation_loss_m,
+                "temperature_c": temperature_c,
                 "ac_enabled": ac_enabled,
-                "include_regen": include_regen
+                "include_regen": include_regen,
+                "safety_reserve_percent": safety_reserve_percent,
             }
         }

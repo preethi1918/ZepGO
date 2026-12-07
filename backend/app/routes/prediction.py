@@ -39,6 +39,7 @@ class EnergyPredictRequest(BaseModel):
     road_condition: Literal["good", "congested", "poor"] = "good"
     num_stops: int = Field(1, ge=0, le=200)
     regen_level: Literal["off", "low", "standard", "high"] = "standard"
+    safety_reserve_percent: float = Field(18.0, ge=5.0, le=50.0)
 
 class RegenAnalyzeRequest(BaseModel):
     distance_km: float = Field(142.0, gt=0, le=2000)
@@ -79,46 +80,53 @@ def predict_range(payload: RangePredictRequest):
 
 @router.post("/energy/predict")
 def predict_energy(payload: EnergyPredictRequest):
-    return EnergyService.predict_energy(
-        distance_km=payload.distance_km,
-        current_soc_percent=payload.current_soc_percent,
-        battery_capacity_kwh=payload.battery_capacity_kwh,
-        vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
-        avg_speed_kmh=payload.avg_speed_kmh,
-        traffic_factor=payload.traffic_factor,
-        weather_factor=payload.weather_factor,
-        elevation_gain_m=payload.elevation_gain_m,
-        rain_level_mm=payload.rain_level_mm,
-        temperature_c=payload.temperature_c,
-        ac_enabled=payload.ac_enabled,
-        elevation_loss_m=payload.elevation_loss_m,
-        include_regen=payload.include_regen,
-        curb_weight_kg=payload.curb_weight_kg,
-        road_condition=payload.road_condition,
-        num_stops=payload.num_stops,
-        regen_level=payload.regen_level
-    )
+    try:
+        return EnergyService.predict_energy(
+            distance_km=payload.distance_km,
+            current_soc_percent=payload.current_soc_percent,
+            battery_capacity_kwh=payload.battery_capacity_kwh,
+            vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
+            avg_speed_kmh=payload.avg_speed_kmh,
+            traffic_factor=payload.traffic_factor,
+            weather_factor=payload.weather_factor,
+            elevation_gain_m=payload.elevation_gain_m,
+            rain_level_mm=payload.rain_level_mm,
+            temperature_c=payload.temperature_c,
+            ac_enabled=payload.ac_enabled,
+            elevation_loss_m=payload.elevation_loss_m,
+            include_regen=payload.include_regen,
+            curb_weight_kg=payload.curb_weight_kg,
+            road_condition=payload.road_condition,
+            num_stops=payload.num_stops,
+            regen_level=payload.regen_level,
+            safety_reserve_percent=payload.safety_reserve_percent
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.post("/regen/analyze")
 def analyze_regenerative_braking(payload: RegenAnalyzeRequest):
-    result = EnergyService.predict_energy(
-        distance_km=payload.distance_km,
-        current_soc_percent=payload.current_soc_percent,
-        battery_capacity_kwh=payload.battery_capacity_kwh,
-        vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
-        avg_speed_kmh=payload.avg_speed_kmh,
-        traffic_factor=payload.traffic_factor,
-        elevation_gain_m=payload.elevation_gain_m,
-        rain_level_mm=payload.rain_level_mm,
-        temperature_c=payload.temperature_c,
-        ac_enabled=payload.ac_enabled,
-        elevation_loss_m=payload.elevation_loss_m,
-        include_regen=True,
-        curb_weight_kg=payload.curb_weight_kg,
-        road_condition=payload.road_condition,
-        num_stops=payload.num_stops,
-        regen_level=payload.regen_level
-    )
+    try:
+        result = EnergyService.predict_energy(
+            distance_km=payload.distance_km,
+            current_soc_percent=payload.current_soc_percent,
+            battery_capacity_kwh=payload.battery_capacity_kwh,
+            vehicle_efficiency_km_kwh=payload.vehicle_efficiency_km_kwh,
+            avg_speed_kmh=payload.avg_speed_kmh,
+            traffic_factor=payload.traffic_factor,
+            elevation_gain_m=payload.elevation_gain_m,
+            rain_level_mm=payload.rain_level_mm,
+            temperature_c=payload.temperature_c,
+            ac_enabled=payload.ac_enabled,
+            elevation_loss_m=payload.elevation_loss_m,
+            include_regen=True,
+            curb_weight_kg=payload.curb_weight_kg,
+            road_condition=payload.road_condition,
+            num_stops=payload.num_stops,
+            regen_level=payload.regen_level
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {
         "gross_energy_kwh": result["gross_energy_consumption_kwh"],
         "net_energy_kwh": result["predicted_energy_consumption_kwh"],

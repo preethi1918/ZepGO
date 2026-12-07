@@ -77,13 +77,14 @@ def calculate_arrival_soc(
     battery_capacity_kwh: float
 ) -> float:
     """
-    Calculates expected arrival SOC percentage.
+    Calculates expected arrival SOC percentage clamped to [0.0, 100.0].
     Formula: currentSOC - (energyConsumed / batteryCapacity * 100)
     """
     if battery_capacity_kwh <= 0:
         return 0.0
-    soc_drop = (energy_consumed_kwh / battery_capacity_kwh) * 100.0
-    arrival_soc = current_soc - soc_drop
+    soc_clamped = min(max(current_soc, 0.0), 100.0)
+    soc_drop = (max(0.0, energy_consumed_kwh) / battery_capacity_kwh) * 100.0
+    arrival_soc = max(0.0, min(100.0, soc_clamped - soc_drop))
     return round(arrival_soc, 1)
 
 def determine_battery_status(soc: float, safety_reserve: float = 18.0) -> str:
