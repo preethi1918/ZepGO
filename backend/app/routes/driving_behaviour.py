@@ -1,0 +1,41 @@
+from typing import List, Literal, Optional
+from fastapi import APIRouter
+from pydantic import BaseModel, Field
+from ..services.driving_behaviour_service import DrivingBehaviourService
+
+router = APIRouter(prefix="/api/driving-behaviour", tags=["Driving Behaviour AI"])
+
+
+class DrivingBehaviourAnalyzeRequest(BaseModel):
+    vehicle_id: str = Field("v-nexon-ev-max", min_length=1)
+    battery_capacity_kwh: float = Field(40.5, gt=0, le=250)
+    current_soc_percent: float = Field(62.0, ge=0, le=100)
+    rated_efficiency_km_kwh: float = Field(6.8, gt=0, le=15)
+    input_mode: Literal["telemetry", "manual", "demo"] = "manual"
+    avg_speed_kmh: float = Field(72.0, ge=5, le=180)
+    max_speed_kmh: float = Field(96.0, ge=5, le=220)
+    speed_samples_kmh: Optional[List[float]] = None
+    harsh_acceleration_events_per_100km: float = Field(3.0, ge=0, le=100)
+    harsh_braking_events_per_100km: float = Field(2.0, ge=0, le=100)
+    regen_utilization_percent: float = Field(68.0, ge=0, le=100)
+    idle_time_percent: float = Field(8.0, ge=0, le=80)
+    safety_reserve_percent: float = Field(18.0, ge=5, le=40)
+
+
+@router.post("/analyze")
+def analyze_driving_behaviour(payload: DrivingBehaviourAnalyzeRequest):
+    return DrivingBehaviourService.analyze_behaviour(
+        vehicle_id=payload.vehicle_id,
+        battery_capacity_kwh=payload.battery_capacity_kwh,
+        current_soc_percent=payload.current_soc_percent,
+        rated_efficiency_km_kwh=payload.rated_efficiency_km_kwh,
+        input_mode=payload.input_mode,
+        avg_speed_kmh=payload.avg_speed_kmh,
+        max_speed_kmh=payload.max_speed_kmh,
+        speed_samples_kmh=payload.speed_samples_kmh,
+        harsh_acceleration_events_per_100km=payload.harsh_acceleration_events_per_100km,
+        harsh_braking_events_per_100km=payload.harsh_braking_events_per_100km,
+        regen_utilization_percent=payload.regen_utilization_percent,
+        idle_time_percent=payload.idle_time_percent,
+        safety_reserve_percent=payload.safety_reserve_percent,
+    )

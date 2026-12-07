@@ -13,6 +13,8 @@ class TripPlanRequest(BaseModel):
     elevation_factor: float = Field(1.0, ge=0.9, le=1.5)
     speed_factor: float = Field(1.0, ge=0.8, le=1.6)
     ac_enabled: bool = True
+    elevation_loss_m: Optional[float] = Field(None, ge=0.0, le=5000.0)
+    regen_level: str = "standard"
 
 class RouteOption(BaseModel):
     id: str
@@ -22,8 +24,12 @@ class RouteOption(BaseModel):
     duration_minutes: int
     duration_formatted: str
     elevation_gain_m: int
+    elevation_loss_m: int = 0
     toll_cost: float
     energy_consumption_kwh: float
+    gross_energy_consumption_kwh: Optional[float] = None
+    regen_recovered_kwh: float = 0.0
+    regen_intelligence: Optional[dict] = None
     arrival_soc_percent: float
     charging_required: bool
     charging_status: str  # "NO_CHARGING_NEEDED" | "CHARGING_RECOMMENDED" | "CHARGING_REQUIRED"

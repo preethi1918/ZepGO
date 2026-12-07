@@ -2,9 +2,22 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .routes import auth, vehicles, prediction, charging, risk, trip, facilities, sos
+from .routes import (
+    auth,
+    vehicles,
+    prediction,
+    charging,
+    risk,
+    trip,
+    facilities,
+    sos,
+    battery_health,
+    maintenance,
+    hazards,
+    driving_behaviour,
+)
 from .ml.predict import get_xgb_model
-from .ml.isolation_forest import get_isolation_forest_model
+from .ml.isolation_forest import get_isolation_forest_model, get_maintenance_isolation_forest_model
 
 app = FastAPI(
     title="ZepGO API",
@@ -32,6 +45,10 @@ app.include_router(risk.router)
 app.include_router(trip.router)
 app.include_router(facilities.router)
 app.include_router(sos.router)
+app.include_router(battery_health.router)
+app.include_router(maintenance.router)
+app.include_router(hazards.router)
+app.include_router(driving_behaviour.router)
 
 from pathlib import Path
 from fastapi import Request
@@ -52,13 +69,15 @@ def root(request: Request):
         return FileResponse(str(DIST_DIR / "index.html"))
     xgb_loaded = get_xgb_model() is not None
     iso_loaded = get_isolation_forest_model() is not None
+    maint_iso_loaded = get_maintenance_isolation_forest_model() is not None
     return {
         "platform": "ZepGO – AI-Powered EV Navigation & Charging Intelligence Platform",
         "version": "1.0.0",
         "status": "operational",
         "ml_engine": {
             "xgboost_energy_predictor": "online" if xgb_loaded else "standby",
-            "isolation_forest_anomaly_detector": "online" if iso_loaded else "standby"
+            "isolation_forest_anomaly_detector": "online" if iso_loaded else "standby",
+            "maintenance_isolation_forest": "online" if maint_iso_loaded else "standby"
         },
         "endpoints_documentation": "/docs"
     }
