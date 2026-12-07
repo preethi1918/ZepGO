@@ -109,14 +109,18 @@ class RouteService:
                 traffic_factor=request.traffic_factor,
                 weather_factor=request.weather_factor,
                 elevation_gain_m=elev,
+                rain_level_mm=request.rainfall_mm_hr,
+                temperature_c=request.temperature_c,
                 ac_enabled=request.ac_enabled,
                 elevation_loss_m=elev_loss,
                 include_regen=True,
                 curb_weight_kg=float(vehicle.curb_weight_kg or 1400),
+                road_condition=request.road_condition,
                 regen_level=request.regen_level,
                 safety_reserve_percent=request.safety_reserve_percent,
                 max_regen_power_kw=float(min(150.0, max(35.0, vehicle.max_charging_speed * 0.9))),
                 nominal_voltage=int(vehicle.nominal_voltage or 320),
+                wind_speed_kmh=request.wind_speed_kmh,
             )
 
             exp_energy = energy_res["predicted_energy_consumption_kwh"]

@@ -187,6 +187,49 @@ class HazardService:
         }
 
     @staticmethod
+    def compute_weather_energy_multiplier(
+        temperature_c: float = 30.0,
+        rainfall_mm_hr: float = 0.0,
+        wind_speed_kmh: float = 12.0,
+        humidity_percent: float = 58.0,
+        road_condition: str = "good",
+        rain_duration_hours: float = 1.0,
+    ) -> Dict[str, Any]:
+        """
+        Calculates weather & road surface energy multiplier (excluding terrain elevation
+        so elevation penalties are never double-counted when combined with EnergyService).
+        """
+        cumulative_rain_mm = max(0.0, rainfall_mm_hr) * max(0.1, rain_duration_hours)
+        rain_mult = 1.0 + min(
+            0.20,
+            (max(0.0, rainfall_mm_hr) / 25.0) * 0.14
+            + (max(0.0, cumulative_rain_mm - 15.0) / 100.0) * 0.04,
+        )
+        humidity_hvac_bonus = 0.025 if (humidity_percent >= 80.0 and (temperature_c >= 32.0 or temperature_c <= 14.0)) else 0.0
+        temp_mult = (
+            1.0 + max(0.0, (temperature_c - 32.0) * 0.012) + humidity_hvac_bonus
+            if temperature_c > 32.0
+            else (1.0 + max(0.0, (18.0 - temperature_c) * 0.01) + humidity_hvac_bonus)
+        )
+        wind_mult = 1.0 + max(0.0, (wind_speed_kmh - 20.0) * 0.0028)
+        road_norm = road_condition.lower().strip()
+        road_mult = 1.06 if road_norm == "poor" else (1.03 if road_norm == "congested" else 1.0)
+
+        composite = round(rain_mult * temp_mult * wind_mult * road_mult, 3)
+        range_impact_pct = round((1.0 - (1.0 / max(composite, 1.0))) * 100.0, 1)
+        return {
+            "weather_energy_multiplier": composite,
+            "energy_increase_percent": round((composite - 1.0) * 100.0, 1),
+            "weather_range_impact_percent": range_impact_pct,
+            "breakdown": {
+                "rain_factor": round(rain_mult, 3),
+                "thermal_hvac_factor": round(temp_mult, 3),
+                "wind_factor": round(wind_mult, 3),
+                "road_surface_factor": round(road_mult, 3),
+            },
+        }
+
+    @staticmethod
     def _compute_road_risk_assessment(
         road_condition: str,
         rain_mm_hr: float,
@@ -439,19 +482,17 @@ class HazardService:
             })
 
         # Weather-based energy consumption adjustment (humidity & rain duration included)
-        rain_mult = 1.0 + min(0.20, (rain / 25.0) * 0.14 + (max(0.0, weather_risk["cumulative_rain_mm"] - 15.0) / 100.0) * 0.04)
-        humidity_hvac_bonus = 0.025 if (humidity >= 80.0 and (temp >= 32.0 or temp <= 14.0)) else 0.0
-        temp_mult = (
-            1.0 + max(0.0, (temp - 32.0) * 0.012) + humidity_hvac_bonus
-            if temp > 32.0
-            else (1.0 + max(0.0, (18.0 - temp) * 0.01) + humidity_hvac_bonus)
+        weather_energy = HazardService.compute_weather_energy_multiplier(
+            temperature_c=temp,
+            rainfall_mm_hr=rain,
+            wind_speed_kmh=wind,
+            humidity_percent=humidity,
+            road_condition=road_condition,
+            rain_duration_hours=rain_duration_hours,
         )
-        wind_mult = 1.0 + max(0.0, (wind - 20.0) * 0.0028)
-        road_mult = 1.06 if road_condition.lower() == "poor" else (1.03 if road_condition.lower() == "congested" else 1.0)
-
-        composite_multiplier = round(rain_mult * temp_mult * wind_mult * road_mult, 3)
+        composite_multiplier = weather_energy["weather_energy_multiplier"]
         adjusted_energy_kwh = round(base_energy_kwh * composite_multiplier, 2)
-        energy_delta_percent = round((composite_multiplier - 1.0) * 100.0, 1)
+        energy_delta_percent = weather_energy["energy_increase_percent"]
 
         # Overall Hazard Severity
         severities = {a["severity"] for a in alerts}
@@ -503,12 +544,8 @@ class HazardService:
                 "weather_energy_multiplier": composite_multiplier,
                 "adjusted_energy_kwh": adjusted_energy_kwh,
                 "energy_increase_percent": energy_delta_percent,
-                "breakdown": {
-                    "rain_factor": round(rain_mult, 3),
-                    "thermal_hvac_factor": round(temp_mult, 3),
-                    "wind_factor": round(wind_mult, 3),
-                    "road_surface_factor": round(road_mult, 3),
-                },
+                "weather_range_impact_percent": weather_energy["weather_range_impact_percent"],
+                "breakdown": weather_energy["breakdown"],
             },
             "alternative_route_suggestion": alternative_route,
             "data_sources": {

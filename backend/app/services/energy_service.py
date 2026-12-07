@@ -9,6 +9,7 @@ from ..utils.calculations import (
 from ..ml.predict import predict_energy_consumption
 from ..ml.isolation_forest import detect_anomaly
 from .regen_service import RegenService
+from .hazard_service import HazardService
 
 
 class EnergyService:
@@ -34,7 +35,9 @@ class EnergyService:
         safety_reserve_percent: float = 18.0,
         max_regen_power_kw: float = 55.0,
         nominal_voltage: int = 320,
-        vehicle_regen_efficiency: Optional[float] = None
+        vehicle_regen_efficiency: Optional[float] = None,
+        wind_speed_kmh: float = 12.0,
+        humidity_percent: float = 58.0
     ) -> Dict[str, Any]:
         if math.isnan(distance_km) or distance_km <= 0.0:
             raise ValueError("distance_km must be greater than 0.")
@@ -52,23 +55,38 @@ class EnergyService:
             raise ValueError("safety_reserve_percent must be between 5 and 50.")
 
         ac_factor = 1.08 if ac_enabled else 1.0
-        temp_penalty = (
-            1.0 + min(0.24, (temperature_c - 32.0) * 0.011)
-            if temperature_c > 32.0
-            else (1.0 + min(0.32, (15.0 - temperature_c) * 0.011) if temperature_c < 15.0 else 1.0)
+        weather_impact = HazardService.compute_weather_energy_multiplier(
+            temperature_c=temperature_c,
+            rainfall_mm_hr=rain_level_mm,
+            wind_speed_kmh=wind_speed_kmh,
+            humidity_percent=humidity_percent,
+            road_condition=road_condition,
         )
-        effective_weather_factor = round(max(weather_factor, temp_penalty), 3)
+        effective_weather_factor = round(max(weather_factor, weather_impact["weather_energy_multiplier"]), 3)
+        terrain_factor = 1.0 + (elevation_gain_m / 2500.0)
+        speed_factor = 1.0 + max(0.0, (avg_speed_kmh - 70.0) / 100.0) * 0.35
 
-        # 1. Deterministic baseline (gross traction + HVAC/temp + uphill, no regen)
+        # 1. Deterministic baseline (weather & terrain applied separately to prevent double counting)
+        clear_weather_energy = calculate_expected_energy(
+            distance_km=distance_km,
+            vehicle_efficiency=vehicle_efficiency_km_kwh,
+            traffic_factor=traffic_factor,
+            weather_factor=1.0,
+            elevation_factor=terrain_factor,
+            speed_factor=speed_factor,
+            ac_factor=ac_factor
+        )
         deterministic_energy = calculate_expected_energy(
             distance_km=distance_km,
             vehicle_efficiency=vehicle_efficiency_km_kwh,
             traffic_factor=traffic_factor,
             weather_factor=effective_weather_factor,
-            elevation_factor=1.0 + (elevation_gain_m / 2500.0),
-            speed_factor=1.0 + max(0.0, (avg_speed_kmh - 70.0) / 100.0) * 0.35,
+            elevation_factor=terrain_factor,
+            speed_factor=speed_factor,
             ac_factor=ac_factor
         )
+        weather_penalty_kwh = round(max(0.0, deterministic_energy - clear_weather_energy), 2)
+        terrain_elevation_kwh = round((elevation_gain_m / 1000.0) * 4.2, 2)
 
         # 2. XGBoost ML Prediction (gross energy before regenerative recovery)
         ml_result = predict_energy_consumption(
@@ -163,6 +181,14 @@ class EnergyService:
             "charging_decision_reason": decision_reason,
             "temperature_warning": temp_warning,
             "prediction_explanation": explanation,
+            "weather_energy_impact": {
+                "weather_energy_multiplier": effective_weather_factor,
+                "weather_penalty_kwh": weather_penalty_kwh,
+                "terrain_elevation_kwh": terrain_elevation_kwh,
+                "weather_range_impact_percent": round((1.0 - (1.0 / max(effective_weather_factor, 1.0))) * 100.0, 1),
+                "double_counting_prevented": True,
+                "breakdown": weather_impact["breakdown"],
+            },
             "energy_breakdown": ml_result.get("energy_breakdown", {}),
             "prediction_confidence_percent": ml_result["confidence_percent"],
             "prediction_confidence_label": ml_result["confidence_label"],
