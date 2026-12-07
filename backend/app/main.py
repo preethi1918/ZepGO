@@ -40,11 +40,18 @@ logging.basicConfig(
 )
 logger = logging.getLogger("zepgo.api")
 
-ENV_NAME = os.getenv("ENV", "development").lower()
+ENV_NAME = os.getenv("ENV", "production" if os.getenv("VERCEL") else "development").lower()
 DEFAULT_CORS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
 RAW_CORS_ORIGINS = os.getenv("CORS_ORIGINS", DEFAULT_CORS)
 ALLOWED_ORIGINS: List[str] = [o.strip() for o in RAW_CORS_ORIGINS.split(",") if o.strip()]
+for vercel_host_var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
+    host_val = os.getenv(vercel_host_var, "").strip()
+    if host_val:
+        origin_url = host_val if host_val.startswith("http") else f"https://{host_val}"
+        if origin_url not in ALLOWED_ORIGINS:
+            ALLOWED_ORIGINS.append(origin_url)
 IS_WILDCARD_CORS = ALLOWED_ORIGINS == ["*"] or not ALLOWED_ORIGINS
+STORAGE_MODE = "ephemeral_serverless_tmp" if os.getenv("VERCEL") else "local_json_files"
 
 RATE_LIMIT_RPM = max(0, int(os.getenv("RATE_LIMIT_RPM", "240")))
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
@@ -203,6 +210,7 @@ def health_check():
         "version": "1.0.0",
         "environment": ENV_NAME,
         "database": "sample-data-layer-active",
+        "storage_mode": STORAGE_MODE,
         "safety_reserve_default_percent": 18.0,
     }
 
@@ -229,6 +237,7 @@ def readiness_check():
         content={
             "status": "ready" if stores_ready else "degraded",
             "service": "zepgo-backend",
+            "storage_mode": STORAGE_MODE,
             "ml_models": ml_models,
             "data_stores": data_stores,
             "external_apis": {

@@ -143,3 +143,27 @@ def test_end_to_end_frontend_api_contract_workflows():
     )
     assert driving.status_code == 200
     assert "recommendations" in driving.json()
+
+
+def test_vercel_asgi_entrypoint_and_serverless_storage_fallback(monkeypatch):
+    from api.index import app as vercel_app
+    from backend.app.routes import vehicles as vehicles_route
+
+    assert vercel_app is app
+
+    # Simulate read-only bundle filesystem; save must fall back cleanly without crashing
+    def raise_readonly(*args, **kwargs):
+        raise OSError("Read-only file system")
+
+    original_open = open
+
+    def guarded_open(file, mode="r", *args, **kwargs):
+        if str(file) == vehicles_route.VEHICLES_FILE and "w" in mode:
+            raise_readonly()
+        return original_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", guarded_open)
+    sample = vehicles_route.load_vehicles_from_file()
+    mode_used = vehicles_route.save_vehicles_to_file(sample)
+    assert mode_used in ("ephemeral_tmp_file", "ephemeral_memory")
+

@@ -1,86 +1,76 @@
-# ZepGO Production Deployment Guide
+# ZepGO Production Deployment Guide (₹0 Free Tier & Cloud Options)
 
-This guide documents how to deploy **ZepGO** safely across a split cloud topology (**Vercel** for the React/Vite frontend + **Render / Docker** for the FastAPI/ML backend) or together in Docker Compose.
+This guide documents how **ZepGO** deploys cleanly within a **₹0 budget** using **Vercel Hobby (Free Tier)** for unified full-stack hosting (Vite React SPA + FastAPI Python Serverless/Fluid Compute) or split **Vercel + Render / Docker** hosting.
 
 ---
 
-## 1. Platform Compatibility Summary
+## 1. Free-Tier Architecture & Limits
 
-| Component | Recommended Host | Notes |
+| Component | Recommended Free Host | Verified Free Limits & Behaviour |
 |---|---|---|
-| **Frontend (`dist/`)** | **Vercel** (or Netlify / Nginx) | Uses `vercel.json` SPA rewrites and Vite production bundle (`npm run build`). Only `VITE_*` variables are exposed client-side. |
-| **Backend (`backend/`)** | **Render** (`render.yaml`), **Docker** (`backend/Dockerfile`), Railway, or Cloud Run | Loads `xgb_energy_model.json`, `isolation_forest.joblib`, and `maintenance_isolation_forest.joblib`, and serves FastAPI + Uvicorn. |
+| **Frontend + Unified Backend** | **Vercel Hobby (`$0/mo`, non-commercial)** | Vite static CDN (`100 GB` Fast Data Transfer/mo) + Python ASGI (`api/index.py`, Fluid Compute `2 GB RAM / 1 vCPU`, `300s` max duration, `500 MB` Python bundle / `5 GB` with `VERCEL_SUPPORT_LARGE_FUNCTIONS=1`). Scales to zero cleanly without 15-min manual spin-down pages. |
+| **Standalone Container Backend** | **Render Free Web Service (`$0/mo`)** or **Docker** (`backend/Dockerfile`) | Render Free provides `256–512 MB RAM`, `750 instance hrs/mo`, sleeps after `15 min` inactivity (`30–60s` cold wake-up delay). Free Render Postgres expires after `30 days`. |
 
-> **Why not host the FastAPI backend on Vercel Serverless Functions?**  
-> The backend loads XGBoost + scikit-learn ML artifacts into memory, reads local JSON datasets, and appends user vehicles to `backend/app/data/vehicles.json`. Hosting it on a long-running Python container (`render.yaml` / `backend/Dockerfile`) avoids serverless cold-start size limits and ephemeral write issues.
+### Python ML Dependency Sizing Note
+On Linux PyPI builders, standard `xgboost` pulls NVIDIA CUDA/NCCL packages (`~200–300+ MB`). The root [`requirements.txt`](requirements.txt) specifies `xgboost-cpu>=2.0.0; sys_platform == "linux"` (~5.5 MB wheel) so the complete ML stack (`fastapi`, `pydantic`, `pandas`, `numpy`, `scikit-learn`, `scipy`, `xgboost-cpu`, `joblib`, `httpx`) plus all bundled `.json` / `.joblib` artifacts (~3.59 MB) fits within Vercel Hobby Python limits.
 
 ---
 
-## 2. Environment Variables
+## 2. Database & Serverless Persistence Limitations
 
-### Frontend (Vercel Project Settings)
-- `VITE_API_URL`: Full HTTPS URL of your deployed FastAPI backend (e.g. `https://zepgo-backend.onrender.com`). **No trailing slash.**
+- The current repository uses bundled JSON files (`backend/app/data/*.json`) and an in-memory demo user dictionary (`backend/app/routes/auth.py`).
+- On **read-only serverless hosts** (Vercel Functions) or **ephemeral containers** (Render Free):
+  - Bundled sample vehicles, chargers, routes, and facilities load read-only cleanly from `backend/app/data/`.
+  - Creating custom vehicles (`POST /api/vehicles`) or registering demo users (`POST /api/auth/register`) falls back automatically to `/tmp/zepgo_vehicles.json` + process memory (`storage_mode: "ephemeral_serverless_tmp"`), and will reset on cold starts or redeployments.
+  - Persistent multi-instance storage requires linking a managed free-tier external database (e.g. Neon Postgres or Supabase) when ready.
+
+---
+
+## 3. Environment Variables
+
+### Frontend
+- `VITE_API_BASE_URL` (or `VITE_API_URL`): Leave **unset/empty** on unified Vercel deployment so frontend requests call same-origin `/api/...` cleanly without CORS issues or `localhost` links. Set to `https://<your-backend-host>` if hosting the backend separately.
 - `VITE_DEFAULT_SAFETY_RESERVE`: `18` (preserves the mandatory 18% Dynamic Safety Reserve).
-- `VITE_MAPBOX_TOKEN` *(optional)*: Public Mapbox token if external map tiles are added.
 
-> Never place `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, or any secret key under a `VITE_` prefix.
-
-### Backend (Render / Container Environment)
+### Backend
 - `ENV`: `production`
 - `LOG_LEVEL`: `INFO`
-- `RATE_LIMIT_RPM`: `240` (per-client sliding-window limit on `/api/*`; set `0` to disable)
-- `CORS_ORIGINS`: Comma-separated exact frontend origins, e.g. `https://zepgo.vercel.app,http://localhost:5173` (avoid `*` in production)
-- `OPENWEATHER_API_KEY` *(optional)*: Live OpenWeather current-weather API key. If unset or placeholder, `/api/hazards/analyze` explicitly operates in simulated/manual fallback mode.
-- `GOOGLE_MAPS_API_KEY` *(optional)*: Optional server-side Google Directions check key.
+- `RATE_LIMIT_RPM`: `240` (`0` disables)
+- `CORS_ORIGINS`: Exact comma-separated allowed origins (Vercel deployment URLs are also trusted automatically via `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL`)
+- `VERCEL_SUPPORT_LARGE_FUNCTIONS` *(optional)*: `1` (raises Vercel Python bundle ceiling up to 5 GB if extra Python libraries are added)
+- `OPENWEATHER_API_KEY` *(optional)*: Server-side OpenWeather key. When unset/placeholder, `/api/hazards/analyze` explicitly reports non-live fallback mode without fabricating live data.
+- `GOOGLE_MAPS_API_KEY` *(optional)*: Server-side Google Maps Directions key.
+
+> Never place `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, or any secret key under a `VITE_` prefix, and never commit `.env`.
 
 ---
 
-## 3. Deploying Frontend on Vercel
+## 4. Unified Vercel Hobby Deployment (`vercel.json` + `api/index.py`)
 
-1. Import `https://github.com/preethi1918/ZepGO` into Vercel.
-2. **Framework Preset**: `Vite`
-3. **Build Command**: `npm run build`
-4. **Output Directory**: `dist`
-5. Add `VITE_API_URL` pointing to your live backend URL in Vercel Environment Variables.
-6. Confirm [`vercel.json`](vercel.json) rewrites all client routes to `/index.html`.
-
----
-
-## 4. Deploying Backend on Render (`render.yaml`)
-
-1. Create a new **Web Service** from the repository root (`render.yaml` is pre-configured).
-2. **Build Command**:
-   ```bash
-   pip install -r backend/requirements.txt && python -m backend.app.ml.train_model
-   ```
-3. **Start Command**:
-   ```bash
-   python -m uvicorn backend.app.main:app --host 0.0.0.0 --port $PORT
-   ```
-4. **Health Check Path**: `/health`
-5. Set `CORS_ORIGINS` to your deployed Vercel origin (e.g., `https://your-app.vercel.app`) and optionally configure `OPENWEATHER_API_KEY` / `GOOGLE_MAPS_API_KEY`.
-
-### Docker Compose Option
-```bash
-docker-compose up --build
-```
-- Frontend Nginx proxy serves port `80` and forwards `/api/` to `backend:8000`.
+1. Ensure [`vercel.json`](vercel.json), [`api/index.py`](api/index.py), and [`requirements.txt`](requirements.txt) are pushed to `main`.
+2. In Vercel, link `https://github.com/preethi1918/ZepGO` with:
+   - **Framework Preset**: `Vite`
+   - **Build Command**: `npm run build`
+   - **Output Directory**: `dist`
+3. Routing in `vercel.json` sends `/api/(.*)`, `/health`, `/ready`, `/docs`, `/redoc`, and `/openapi.json` to `api/index.py` and rewrites UI paths to `/index.html`.
+4. Add optional environment variables (`VITE_DEFAULT_SAFETY_RESERVE=18`, `RATE_LIMIT_RPM=240`, `LOG_LEVEL=INFO`) in Vercel Project Environment Variables.
 
 ---
 
 ## 5. Health & Readiness Verification
 
 After deployment, verify:
-1. **Liveness (`GET /health`)**: Expect HTTP `200` with `"status": "healthy"` and `"safety_reserve_default_percent": 18.0`.
-2. **Readiness (`GET /ready`)**: Expect HTTP `200` with `"status": "ready"`, `"ml_models"` (`true` for XGBoost & Isolation Forests), and `"data_stores"` (`true` for all JSON stores).
-3. **Unknown API routes (`GET /api/nonexistent`)**: Expect HTTP `404` JSON (`error_code: "NOT_FOUND"`).
+1. **Frontend**: Open `https://<deployment-url>/` (`HashRouter` modules: `/#/home`, `/#/energy-prediction`, `/#/risk-analysis`, `/#/analytics`).
+2. **Liveness (`GET /health`)**: Expect HTTP `200` with `"status": "healthy"` and `"safety_reserve_default_percent": 18.0`.
+3. **Readiness (`GET /ready`)**: Expect HTTP `200` with `"status": "ready"`, `"ml_models"` (`true` for XGBoost & Isolation Forests), and `"data_stores"` (`true` for all JSON stores).
+4. **Unknown API routes (`GET /api/nonexistent`)**: Expect HTTP `404` JSON (`error_code: "NOT_FOUND"`).
 
 ---
 
-## 6. Pre-Deployment Security & Quality Checklist
+## 6. Pre-Deployment Checklist
 
-- [ ] `.env` is NOT committed (`git status` is clean, `.gitignore` ignores `.env` & `.env.*`)
-- [ ] `CORS_ORIGINS` on backend matches your exact production frontend domain (not `*`)
+- [ ] `.env` is NOT committed (`git status` clean, `.gitignore` ignores `.env` & `.env.*`)
+- [ ] Zero `127.0.0.1` / `localhost` URLs in `dist/assets/*.js`
 - [ ] `python -m pytest backend/tests -v` passes completely
-- [ ] `npm run build` and `npm run lint` complete with 0 errors
-- [ ] Simulated/fallback notices remain active when live external telemetry or weather keys are unset
+- [ ] `npm run build` and `npm run lint` pass with 0 errors
+- [ ] Billing / excess usage disabled (Vercel Hobby `$0/mo`)
