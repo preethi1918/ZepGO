@@ -1,3 +1,4 @@
+import math
 import os
 from typing import Any, Dict, List, Optional
 import httpx
@@ -55,12 +56,14 @@ class HazardService:
                 wind_kmh = round(float(data.get("wind", {}).get("speed", 0.0)) * 3.6, 1)
                 vis_km = round(float(data.get("visibility", 10000)) / 1000.0, 1)
                 temp_c = float(data.get("main", {}).get("temp", 29.0))
+                humidity_pct = float(data.get("main", {}).get("humidity", 60.0))
                 condition = (data.get("weather") or [{}])[0].get("main", "Clear")
                 return {
                     "temperature_c": temp_c,
                     "rainfall_mm_hr": rain_1h,
                     "wind_speed_kmh": wind_kmh,
                     "visibility_km": vis_km,
+                    "humidity_percent": humidity_pct,
                     "condition_label": condition,
                 }
         except Exception:
@@ -88,6 +91,97 @@ class HazardService:
             return None
 
     @staticmethod
+    def _validate_inputs(
+        origin: str,
+        destination: str,
+        temperature_c: Optional[float],
+        rainfall_mm_hr: Optional[float],
+        wind_speed_kmh: Optional[float],
+        visibility_km: Optional[float],
+        humidity_percent: Optional[float],
+        rain_duration_hours: float,
+        base_energy_kwh: float,
+    ) -> None:
+        if not origin or not origin.strip():
+            raise ValueError("origin must be a non-empty location string.")
+        if not destination or not destination.strip():
+            raise ValueError("destination must be a non-empty location string.")
+        if temperature_c is not None and (math.isnan(temperature_c) or not (-40.0 <= temperature_c <= 60.0)):
+            raise ValueError("temperature_c must be between -40 and 60 °C.")
+        if rainfall_mm_hr is not None and (math.isnan(rainfall_mm_hr) or not (0.0 <= rainfall_mm_hr <= 300.0)):
+            raise ValueError("rainfall_mm_hr must be between 0 and 300 mm/h.")
+        if wind_speed_kmh is not None and (math.isnan(wind_speed_kmh) or not (0.0 <= wind_speed_kmh <= 200.0)):
+            raise ValueError("wind_speed_kmh must be between 0 and 200 km/h.")
+        if visibility_km is not None and (math.isnan(visibility_km) or not (0.05 <= visibility_km <= 50.0)):
+            raise ValueError("visibility_km must be between 0.05 and 50 km.")
+        if humidity_percent is not None and (math.isnan(humidity_percent) or not (0.0 <= humidity_percent <= 100.0)):
+            raise ValueError("humidity_percent must be between 0 and 100%.")
+        if math.isnan(rain_duration_hours) or not (0.1 <= rain_duration_hours <= 48.0):
+            raise ValueError("rain_duration_hours must be between 0.1 and 48 hours.")
+        if math.isnan(base_energy_kwh) or base_energy_kwh <= 0.0 or base_energy_kwh > 500.0:
+            raise ValueError("base_energy_kwh must be > 0 and <= 500 kWh.")
+
+    @staticmethod
+    def _compute_weather_risk_score(
+        temp_c: float,
+        rain_mm_hr: float,
+        rain_duration_hours: float,
+        wind_kmh: float,
+        visibility_km: float,
+        humidity_percent: float,
+    ) -> Dict[str, Any]:
+        score = 0.0
+        cumulative_rain_mm = rain_mm_hr * rain_duration_hours
+
+        # Rainfall intensity & cumulative duration
+        if rain_mm_hr >= 15.0:
+            score += 36.0
+        elif rain_mm_hr >= 7.5:
+            score += 22.0
+        elif rain_mm_hr >= 2.5:
+            score += 10.0
+        if cumulative_rain_mm >= 30.0:
+            score += 12.0
+
+        # Fog & visibility risk
+        if visibility_km < 0.8:
+            score += 34.0
+        elif visibility_km < 1.5:
+            score += 22.0
+        elif visibility_km < 3.0:
+            score += 10.0
+
+        # Wind & crosswind risk
+        if wind_kmh >= 55.0:
+            score += 26.0
+        elif wind_kmh >= 40.0:
+            score += 16.0
+        elif wind_kmh >= 28.0:
+            score += 7.0
+
+        # Extreme temperature & humidity thermal load
+        if temp_c >= 42.0 or temp_c <= 4.0:
+            score += 18.0
+        elif temp_c >= 38.0 or temp_c <= 10.0:
+            score += 10.0
+        if humidity_percent >= 88.0 and (rain_mm_hr > 0.0 or temp_c <= 15.0 or temp_c >= 35.0):
+            score += 6.0
+
+        clamped = round(min(100.0, max(0.0, score)), 1)
+        band = (
+            "Severe" if clamped >= 70.0 else
+            "High" if clamped >= 45.0 else
+            "Moderate" if clamped >= 20.0 else
+            "Low"
+        )
+        return {
+            "weather_risk_score": clamped,
+            "weather_safety_score": round(100.0 - clamped, 1),
+            "weather_risk_band": band,
+            "cumulative_rain_mm": round(cumulative_rain_mm, 1),
+        }
+
+    @staticmethod
     def analyze_hazards(
         origin: str = "Salem",
         destination: str = "Coimbatore",
@@ -95,11 +189,24 @@ class HazardService:
         rainfall_mm_hr: Optional[float] = None,
         wind_speed_kmh: Optional[float] = None,
         visibility_km: Optional[float] = None,
+        humidity_percent: Optional[float] = None,
+        rain_duration_hours: float = 1.0,
         road_condition: str = "good",
         flood_risk_reported: bool = False,
         base_energy_kwh: float = 20.8,
         use_live_apis: bool = True,
     ) -> Dict[str, Any]:
+        HazardService._validate_inputs(
+            origin=origin,
+            destination=destination,
+            temperature_c=temperature_c,
+            rainfall_mm_hr=rainfall_mm_hr,
+            wind_speed_kmh=wind_speed_kmh,
+            visibility_km=visibility_km,
+            humidity_percent=humidity_percent,
+            rain_duration_hours=rain_duration_hours,
+            base_energy_kwh=base_energy_kwh,
+        )
         ow_key = os.getenv("OPENWEATHER_API_KEY")
         gm_key = os.getenv("GOOGLE_MAPS_API_KEY")
         elev_key = os.getenv("ELEVATION_API_KEY")
@@ -126,14 +233,24 @@ class HazardService:
             rain = live_weather_data["rainfall_mm_hr"] if rainfall_mm_hr is None else rainfall_mm_hr
             wind = live_weather_data["wind_speed_kmh"] if wind_speed_kmh is None else wind_speed_kmh
             vis = live_weather_data["visibility_km"] if visibility_km is None else visibility_km
+            humidity = live_weather_data.get("humidity_percent", 60.0) if humidity_percent is None else humidity_percent
         else:
             temp = 30.0 if temperature_c is None else temperature_c
             rain = 0.0 if rainfall_mm_hr is None else rainfall_mm_hr
             wind = 12.0 if wind_speed_kmh is None else wind_speed_kmh
             vis = 10.0 if visibility_km is None else visibility_km
-            if all(v is None for v in [temperature_c, rainfall_mm_hr, wind_speed_kmh, visibility_km]):
+            humidity = 58.0 if humidity_percent is None else humidity_percent
+            if all(v is None for v in [temperature_c, rainfall_mm_hr, wind_speed_kmh, visibility_km, humidity_percent]):
                 weather_source = "baseline_parameters_no_live_feed"
 
+        weather_risk = HazardService._compute_weather_risk_score(
+            temp_c=temp,
+            rain_mm_hr=rain,
+            rain_duration_hours=rain_duration_hours,
+            wind_kmh=wind,
+            visibility_km=vis,
+            humidity_percent=humidity,
+        )
         alerts: List[Dict[str, Any]] = []
 
         # 1. Heavy Rainfall Warning
@@ -187,27 +304,41 @@ class HazardService:
                 "is_verified_live_sensor": False,
             })
 
-        # 4. Unsafe Road / Visibility / Wind Condition Alerts
-        if vis < 1.5 or wind >= 45.0 or road_condition.lower() == "poor":
-            reasons = []
-            if vis < 1.5:
-                reasons.append(f"low visibility ({vis:.1f} km)")
-            if wind >= 45.0:
-                reasons.append(f"strong crosswinds/headwinds ({wind:.0f} km/h)")
-            if road_condition.lower() == "poor":
-                reasons.append("rough/damaged road surface")
+        # 4. Fog / Visibility & Crosswind / Road Surface Alerts
+        if vis < 2.0:
+            alerts.append({
+                "type": "FOG_LOW_VISIBILITY",
+                "severity": "HIGH" if vis < 0.8 else "MEDIUM",
+                "title": "Dense Fog & Low Visibility Alert" if vis < 0.8 else "Poor Visibility / Mist Advisory",
+                "message": f"Visibility reduced to {vis:.1f} km" + (" with high humidity fog condensation." if humidity >= 85.0 else "."),
+                "recommended_action": "Reduce speed, switch on low-beam fog lamps, and avoid sudden lane changes.",
+            })
+        if wind >= 40.0:
+            alerts.append({
+                "type": "STRONG_WIND_CROSSWIND",
+                "severity": "HIGH" if wind >= 55.0 else "MEDIUM",
+                "title": "Strong Headwind / Crosswind Risk",
+                "message": f"Wind speeds of {wind:.0f} km/h increase aerodynamic drag and highway lateral sway.",
+                "recommended_action": "Maintain both hands on wheel on exposed overpasses and expect lower km/kWh efficiency.",
+            })
+        if road_condition.lower() == "poor":
             alerts.append({
                 "type": "UNSAFE_ROAD_CONDITION",
-                "severity": "HIGH" if (vis < 0.8 or wind >= 60.0) else "MEDIUM",
-                "title": "Unsafe Road Condition Alert",
-                "message": f"Adverse driving conditions present: {', '.join(reasons)}.",
-                "recommended_action": "Reduce speed, turn on fog/hazard visibility lights when needed, and increase safety reserve.",
+                "severity": "MEDIUM",
+                "title": "Unsafe Road Surface Alert",
+                "message": "Rough or damaged road surface reported, increasing rolling resistance and tyre impact risk.",
+                "recommended_action": "Reduce cruising speed and avoid sharp regenerative braking over potholes.",
             })
 
-        # Weather-based energy consumption adjustment
-        rain_mult = 1.0 + min(0.18, (rain / 25.0) * 0.14)
-        temp_mult = 1.0 + max(0.0, (temp - 32.0) * 0.012) if temp > 32.0 else (1.0 + max(0.0, (18.0 - temp) * 0.01))
-        wind_mult = 1.0 + max(0.0, (wind - 20.0) * 0.0025)
+        # Weather-based energy consumption adjustment (humidity & rain duration included)
+        rain_mult = 1.0 + min(0.20, (rain / 25.0) * 0.14 + (max(0.0, weather_risk["cumulative_rain_mm"] - 15.0) / 100.0) * 0.04)
+        humidity_hvac_bonus = 0.025 if (humidity >= 80.0 and (temp >= 32.0 or temp <= 14.0)) else 0.0
+        temp_mult = (
+            1.0 + max(0.0, (temp - 32.0) * 0.012) + humidity_hvac_bonus
+            if temp > 32.0
+            else (1.0 + max(0.0, (18.0 - temp) * 0.01) + humidity_hvac_bonus)
+        )
+        wind_mult = 1.0 + max(0.0, (wind - 20.0) * 0.0028)
         road_mult = 1.06 if road_condition.lower() == "poor" else (1.03 if road_condition.lower() == "congested" else 1.0)
 
         composite_multiplier = round(rain_mult * temp_mult * wind_mult * road_mult, 3)
@@ -237,13 +368,19 @@ class HazardService:
             "origin": origin,
             "destination": destination,
             "overall_hazard_level": overall_hazard_level,
+            "weather_risk_score": weather_risk["weather_risk_score"],
+            "weather_safety_score": weather_risk["weather_safety_score"],
+            "weather_risk_band": weather_risk["weather_risk_band"],
             "weather_snapshot": {
                 "temperature_c": round(temp, 1),
                 "rainfall_mm_hr": round(rain, 1),
+                "rain_duration_hours": round(rain_duration_hours, 1),
+                "cumulative_rain_mm": weather_risk["cumulative_rain_mm"],
+                "humidity_percent": round(humidity, 1),
                 "wind_speed_kmh": round(wind, 1),
                 "visibility_km": round(vis, 1),
                 "road_condition": road_condition,
-                "condition_label": live_weather_data["condition_label"] if live_weather_data else ("Rain" if rain > 0 else "Clear/Baseline"),
+                "condition_label": live_weather_data["condition_label"] if live_weather_data else ("Fog / Mist" if vis < 2.0 else ("Rain" if rain > 0 else "Clear/Baseline")),
             },
             "alerts": alerts,
             "energy_adjustment": {
