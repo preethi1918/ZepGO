@@ -100,6 +100,7 @@ export interface RegenAnalyzeRequest {
   regen_level: 'off' | 'low' | 'standard' | 'high';
   temperature_c: number;
   ac_enabled: boolean;
+  vehicle_id?: string;
 }
 
 export interface RegenAnalyzeResponse {
@@ -117,7 +118,21 @@ export interface RegenAnalyzeResponse {
     recovered_range_km: number;
     recovery_share_percent: number;
     soc_acceptance_factor: number;
+    temperature_acceptance_factor?: number;
     road_traction_factor: number;
+    grade_percent?: number;
+    soc_limitation_reason?: string;
+    vehicle_limits_applied?: {
+      max_regen_power_kw: number;
+      nominal_voltage: number;
+      voltage_efficiency_factor: number;
+      pack_headroom_kwh: number;
+      power_limit_kwh: number;
+      effective_regen_efficiency: number;
+      capped_by_headroom: boolean;
+      capped_by_motor_power: boolean;
+    };
+    recovery_explanation?: string;
     arrival_soc_without_regen_percent: number;
     arrival_soc_with_regen_percent: number;
     soc_gain_percent: number;
@@ -437,6 +452,48 @@ export async function fetchRangePrediction(payload: RangePredictRequest) {
 
 export async function fetchEnergyPrediction(payload: EnergyPredictRequest) {
   return apiRequest<EnergyPredictResponse>('/api/energy/predict', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface RouteComparisonItem {
+  id: string;
+  name: string;
+  type: string;
+  distance_km: number;
+  duration: string;
+  gross_energy_kwh: number;
+  regen_recovered_kwh: number;
+  recovery_share_percent: number;
+  energy_consumption_kwh: number;
+  net_efficiency_km_kwh: number;
+  energy_efficiency_rank: number;
+  expected_arrival_soc: number;
+  safety_reserve_percent: number;
+  segments_count: number;
+  risk_level: string;
+  tradeoff_explanation: string;
+}
+
+export interface RouteCompareResponse {
+  origin: string;
+  destination: string;
+  safety_reserve_percent: number;
+  most_energy_efficient_route_id: string;
+  comparison_matrix: RouteComparisonItem[];
+}
+
+export async function fetchRouteComparison(payload: {
+  origin?: string;
+  destination?: string;
+  current_soc_percent: number;
+  safety_reserve_percent?: number;
+  traffic_factor?: number;
+  ac_enabled?: boolean;
+  regen_level?: 'off' | 'low' | 'standard' | 'high';
+}) {
+  return apiRequest<RouteCompareResponse>('/api/route/compare', {
     method: 'POST',
     body: JSON.stringify(payload),
   });
