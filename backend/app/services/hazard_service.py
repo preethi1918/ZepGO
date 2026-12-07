@@ -2,7 +2,6 @@ import math
 import os
 from typing import Any, Dict, List, Optional
 import httpx
-from .route_service import RouteService
 
 
 # Documented static corridor segments known for seasonal waterlogging/flood risk
@@ -527,4 +526,107 @@ class HazardService:
                     else "External live weather/flood API keys are not configured; hazard analysis evaluates user-supplied or baseline corridor parameters without fabricating live telemetry."
                 ),
             },
+        }
+
+    @staticmethod
+    def score_route_safety(
+        route_type: str,
+        recommended_speed_kmh: float,
+        elevation_gain_m: float,
+        elevation_loss_m: float,
+        arrival_soc_percent: float,
+        safety_reserve_percent: float = 18.0,
+        segments_analysis: Optional[List[Dict[str, Any]]] = None,
+        rainfall_mm_hr: float = 0.0,
+        wind_speed_kmh: float = 12.0,
+        visibility_km: float = 10.0,
+        road_condition: str = "good",
+        temperature_c: float = 29.0,
+        charger_count: int = 2,
+    ) -> Dict[str, Any]:
+        """
+        Computes a route-specific safety score (0-100), identifies high-risk segments,
+        and provides a human-readable safety rationale separate from distance/time/efficiency.
+        """
+        weather_risk = HazardService._compute_weather_risk_score(
+            temp_c=temperature_c,
+            rain_mm_hr=rainfall_mm_hr,
+            rain_duration_hours=1.0,
+            wind_kmh=wind_speed_kmh,
+            visibility_km=visibility_km,
+            humidity_percent=60.0,
+        )
+        road_assess = HazardService._compute_road_risk_assessment(
+            road_condition=road_condition,
+            rain_mm_hr=rainfall_mm_hr,
+            cumulative_rain_mm=rainfall_mm_hr,
+            temp_c=temperature_c,
+            humidity_percent=60.0,
+            visibility_km=visibility_km,
+            elevation_gain_m=elevation_gain_m,
+            elevation_loss_m=elevation_loss_m,
+            flood_risk_reported=False,
+            weather_source="manual_input",
+        )
+
+        # Base safety starts from weather + road safety
+        score = (weather_risk["weather_safety_score"] * 0.50) + (road_assess["road_safety_score"] * 0.50)
+
+        # Speed risk in adverse weather (higher cruising speed reduces safety margin)
+        if rainfall_mm_hr >= 7.5 or visibility_km < 2.0 or road_condition == "poor":
+            excess_speed = max(0.0, recommended_speed_kmh - 60.0)
+            score -= min(18.0, excess_speed * 0.6)
+        elif recommended_speed_kmh > 85.0:
+            score -= 4.0
+
+        # Safety reserve & charger redundancy buffer
+        if arrival_soc_percent < safety_reserve_percent:
+            score -= min(22.0, (safety_reserve_percent - arrival_soc_percent) * 1.4)
+        elif arrival_soc_percent < safety_reserve_percent + 5.0:
+            score -= 6.0
+
+        if route_type == "charging_safe" or charger_count >= 3:
+            score += 4.5
+        elif charger_count <= 1:
+            score -= 8.0
+
+        # Identify high-risk segments from segment elevation/terrain profile
+        high_risk_segments: List[Dict[str, Any]] = []
+        adverse_surface = road_assess["is_slippery_surface"] or visibility_km < 2.0 or road_condition == "poor"
+        for seg in segments_analysis or []:
+            reasons = []
+            if seg.get("elevation_gain_m", 0) >= 75:
+                reasons.append(f"+{seg['elevation_gain_m']}m uphill climb")
+            if seg.get("elevation_loss_m", 0) >= 35 and adverse_surface:
+                reasons.append(f"-{seg['elevation_loss_m']}m wet/low-visibility descent")
+            if adverse_surface and not reasons and seg.get("segment_index") == 1:
+                reasons.append("adverse weather exposure corridor")
+            if reasons:
+                high_risk_segments.append({
+                    "segment_index": seg.get("segment_index"),
+                    "label": seg.get("label"),
+                    "terrain_profile": seg.get("terrain_profile"),
+                    "risk_reason": ", ".join(reasons),
+                })
+
+        final_score = round(min(100.0, max(10.0, score)), 1)
+        hazard_lvl = "HIGH" if final_score < 55.0 else ("MEDIUM" if final_score < 78.0 else "LOW")
+
+        rationale_parts = []
+        if route_type == "charging_safe":
+            rationale_parts.append("Dense high-speed charger coverage minimizes depletion risk")
+        elif route_type == "energy_efficient":
+            rationale_parts.append(f"Gentler speed ({recommended_speed_kmh:.0f} km/h) and lower gradient (+{elevation_gain_m:.0f}m)")
+        else:
+            rationale_parts.append(f"Higher highway speed ({recommended_speed_kmh:.0f} km/h) on expressway")
+        if high_risk_segments:
+            rationale_parts.append(f"{len(high_risk_segments)} elevated-risk terrain segment(s) identified")
+        if arrival_soc_percent < safety_reserve_percent:
+            rationale_parts.append(f"arrival SOC ({arrival_soc_percent:.1f}%) requires en-route charging above {safety_reserve_percent:.0f}% reserve")
+
+        return {
+            "safety_score": final_score,
+            "hazard_level": hazard_lvl,
+            "high_risk_segments": high_risk_segments,
+            "safety_rationale": "; ".join(rationale_parts) + ".",
         }

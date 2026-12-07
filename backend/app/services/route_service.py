@@ -8,6 +8,7 @@ from ..models.vehicle import Vehicle
 from .range_service import RangeService
 from .energy_service import EnergyService
 from .regen_service import RegenService
+from .hazard_service import HazardService
 from .charging_service import ChargingService
 from .risk_service import RiskService
 from ..utils.calculations import determine_charging_requirement, calculate_arrival_soc
@@ -167,6 +168,22 @@ class RouteService:
                 weather_factor=request.weather_factor
             )
 
+            safety_eval = HazardService.score_route_safety(
+                route_type=opt["type"],
+                recommended_speed_kmh=speed,
+                elevation_gain_m=elev,
+                elevation_loss_m=elev_loss,
+                arrival_soc_percent=arrival_soc,
+                safety_reserve_percent=request.safety_reserve_percent,
+                segments_analysis=segments_analysis,
+                rainfall_mm_hr=request.rainfall_mm_hr,
+                wind_speed_kmh=request.wind_speed_kmh,
+                visibility_km=request.visibility_km,
+                road_condition=request.road_condition,
+                temperature_c=request.temperature_c,
+                charger_count=len(relevant_stations),
+            )
+
             processed_options.append(
                 RouteOption(
                     id=opt["id"],
@@ -184,6 +201,10 @@ class RouteService:
                     regen_intelligence=regen_info,
                     segments_analysis=segments_analysis,
                     net_efficiency_km_kwh=net_eff_km_kwh,
+                    safety_score=safety_eval["safety_score"],
+                    hazard_level=safety_eval["hazard_level"],
+                    high_risk_segments=safety_eval["high_risk_segments"],
+                    safety_rationale=safety_eval["safety_rationale"],
                     arrival_soc_percent=arrival_soc,
                     charging_required=req_charging,
                     charging_status=status_code,
@@ -206,8 +227,22 @@ class RouteService:
         for rank_idx, route_opt in enumerate(sorted_by_eff, start=1):
             route_opt.energy_efficiency_rank = rank_idx
 
-        # Smart warnings
+        # Smart warnings & Safer Alternative recommendation
         primary = processed_options[0]
+        safest_route = max(processed_options, key=lambda r: r.safety_score)
+        safer_alt = None
+        if safest_route.id != primary.id and (safest_route.safety_score > primary.safety_score or primary.hazard_level != "LOW"):
+            safer_alt = {
+                "recommended_route_id": safest_route.id,
+                "recommended_route_name": safest_route.name,
+                "safety_score": safest_route.safety_score,
+                "primary_safety_score": primary.safety_score,
+                "reason": (
+                    f"{safest_route.name} scores {safest_route.safety_score}/100 safety vs {primary.safety_score}/100 on {primary.name}. "
+                    f"{safest_route.safety_rationale}"
+                ),
+            }
+
         if primary.arrival_soc_percent < request.safety_reserve_percent:
             warnings.append(f"Predicted arrival battery ({primary.arrival_soc_percent:.0f}%) is below your {request.safety_reserve_percent:.0f}% safety reserve. En-route charging is required.")
         if request.traffic_factor > 1.2:
@@ -235,6 +270,7 @@ class RouteService:
                 "confidence_percent": 94.2,
                 "model": "XGBoost Regressor + EV Physics Hybrid"
             },
+            safer_alternative_recommendation=safer_alt,
             warnings=warnings
         )
 

@@ -45,6 +45,10 @@ def compare_routes(payload: TripPlanRequest):
             "energy_consumption_kwh": r.energy_consumption_kwh,
             "net_efficiency_km_kwh": r.net_efficiency_km_kwh or round(r.distance_km / max(r.energy_consumption_kwh, 0.1), 2),
             "energy_efficiency_rank": r.energy_efficiency_rank,
+            "safety_score": r.safety_score,
+            "hazard_level": r.hazard_level,
+            "high_risk_segments_count": len(r.high_risk_segments),
+            "safety_rationale": r.safety_rationale,
             "expected_arrival_soc": r.arrival_soc_percent,
             "safety_reserve_percent": plan.safety_reserve_percent,
             "segments_count": len(r.segments_analysis),
@@ -53,17 +57,22 @@ def compare_routes(payload: TripPlanRequest):
             "risk_level": r.risk_level,
             "recommended_charger_name": r.recommended_charger.station.name if r.recommended_charger else "None needed",
             "tradeoff_explanation": (
-                f"Fastest option; recovers {r.regen_recovered_kwh:.2f} kWh via regen" if r.type == "fastest" else
+                f"Shortest/Fastest option; recovers {r.regen_recovered_kwh:.2f} kWh via regen" if r.type == "fastest" else
                 f"Highest energy efficiency ({r.net_efficiency_km_kwh or 0:.2f} km/kWh net) saving {r.regen_recovered_kwh:.2f} kWh via regen" if r.type == "energy_efficient" else
-                "Ensures maximum buffer with redundant DC charging hubs every 45 km"
+                "Safest charging corridor with redundant DC hubs every 45 km"
             )
         })
     most_eff = min(all_routes, key=lambda item: item.energy_efficiency_rank)
+    safest = max(all_routes, key=lambda item: item.safety_score)
+    shortest = min(all_routes, key=lambda item: item.distance_km)
     return {
         "origin": payload.origin,
         "destination": payload.destination,
         "safety_reserve_percent": plan.safety_reserve_percent,
         "most_energy_efficient_route_id": most_eff.id,
+        "safest_route_id": safest.id,
+        "shortest_route_id": shortest.id,
+        "safer_alternative_recommendation": plan.safer_alternative_recommendation,
         "comparison_matrix": comparisons
     }
 

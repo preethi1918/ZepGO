@@ -15,6 +15,11 @@ class TripPlanRequest(BaseModel):
     ac_enabled: bool = True
     elevation_loss_m: Optional[float] = Field(None, ge=0.0, le=5000.0)
     regen_level: str = "standard"
+    rainfall_mm_hr: float = Field(0.0, ge=0.0, le=300.0)
+    temperature_c: float = Field(29.0, ge=-40.0, le=60.0)
+    wind_speed_kmh: float = Field(12.0, ge=0.0, le=200.0)
+    visibility_km: float = Field(10.0, ge=0.05, le=50.0)
+    road_condition: str = "good"
 
 class RouteOption(BaseModel):
     id: str
@@ -33,6 +38,10 @@ class RouteOption(BaseModel):
     segments_analysis: List[dict] = []
     net_efficiency_km_kwh: Optional[float] = None
     energy_efficiency_rank: int = 1
+    safety_score: float = 90.0
+    hazard_level: str = "LOW"
+    high_risk_segments: List[dict] = []
+    safety_rationale: str = ""
     arrival_soc_percent: float
     charging_required: bool
     charging_status: str  # "NO_CHARGING_NEEDED" | "CHARGING_RECOMMENDED" | "CHARGING_REQUIRED"
@@ -58,6 +67,7 @@ class TripPlanResponse(BaseModel):
     alternative_routes: List[RouteOption] = []
     environmental_adjustments: dict
     ml_energy_prediction: dict
+    safer_alternative_recommendation: Optional[dict] = None
     warnings: List[str] = []
 
 class RecalculateRequest(BaseModel):
