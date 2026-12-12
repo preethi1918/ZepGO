@@ -1,122 +1,201 @@
-import React, { useState } from 'react';
-import { Settings, ShieldCheck, Bell, Globe, Save, CheckCircle2, CloudOff, Compass } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Settings,
+  ShieldCheck,
+  Bell,
+  Globe,
+  Save,
+  CheckCircle2,
+  CloudOff,
+  Compass,
+  User as UserIcon,
+  LogOut,
+  AlertCircle,
+} from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
-import { storage } from '../utils/storage';
+import { DataSourceBadge } from '../components/ui/DataSourceBadge';
+import { useAuth } from '../context/AuthContext';
 
 export const SettingsPage: React.FC = () => {
-  const [reservePercent, setReservePercent] = useState(() => storage.getSafetyReserve());
-  const [units, setUnits] = useState<'km' | 'mi'>('km');
-  const [preferredConnector, setPreferredConnector] = useState('CCS2');
-  const [routePreference, setRoutePreference] = useState<'Fastest Route' | 'Energy Efficient' | 'Cheapest Tolls' | 'Safety First'>('Fastest Route');
-  const [chargingPreference, setChargingPreference] = useState<'Fastest Chargers' | 'Most Cost Effective' | 'Minimum Waiting & Verified Amenities'>('Fastest Chargers');
-  const [notifications, setNotifications] = useState({
-    batteryAlerts: true,
-    chargerQueueAlerts: true,
-    trafficAlerts: true,
-    backupChargerAlerts: true
-  });
-  const [offlineCacheMode, setOfflineCacheMode] = useState(true);
-  const [savedSuccess, setSavedSuccess] = useState(false);
+  const { user, safetyReserve, updateProfile, logout } = useAuth();
 
-  const handleSave = (e: React.FormEvent) => {
-    e.preventDefault();
-    storage.setSafetyReserve(reservePercent);
-    try {
-      localStorage.setItem('zepgo_settings', JSON.stringify({
-        reservePercent,
-        units,
-        preferredConnector,
-        routePreference,
-        chargingPreference,
-        notifications,
-        offlineCacheMode
-      }));
-    } catch (err) {
-      console.error('Failed to save settings', err);
+  const [driverName, setDriverName] = useState(user?.name || '');
+  const [driverPhone, setDriverPhone] = useState(user?.phone || '');
+  const [reservePercent, setReservePercent] = useState(safetyReserve || 18);
+  const [units, setUnits] = useState<'km' | 'mi'>(user?.preferences?.units || 'km');
+  const [preferredConnector, setPreferredConnector] = useState(user?.preferences?.preferred_connector || 'CCS2');
+  const [routePreference, setRoutePreference] = useState(
+    user?.preferences?.route_preference || 'Fastest Route'
+  );
+  const [chargingPreference, setChargingPreference] = useState(
+    user?.preferences?.charging_preference || 'Fastest Chargers'
+  );
+  const [notifications, setNotifications] = useState({
+    batteryAlerts: user?.preferences?.notifications?.batteryAlerts ?? true,
+    chargerQueueAlerts: user?.preferences?.notifications?.chargerQueueAlerts ?? true,
+    trafficAlerts: user?.preferences?.notifications?.trafficAlerts ?? true,
+    backupChargerAlerts: user?.preferences?.notifications?.backupChargerAlerts ?? true,
+  });
+  const [offlineCacheMode, setOfflineCacheMode] = useState(
+    user?.preferences?.offline_cache_mode ?? true
+  );
+
+  const [saving, setSaving] = useState(false);
+  const [savedSuccess, setSavedSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setDriverName(user.name || '');
+    setDriverPhone(user.phone || '');
+    if (user.preferences) {
+      setReservePercent(user.preferences.safety_reserve_percent ?? 18);
+      setUnits(user.preferences.units || 'km');
+      setPreferredConnector(user.preferences.preferred_connector || 'CCS2');
+      setRoutePreference(user.preferences.route_preference || 'Fastest Route');
+      setChargingPreference(user.preferences.charging_preference || 'Fastest Chargers');
+      setOfflineCacheMode(user.preferences.offline_cache_mode ?? true);
+      if (user.preferences.notifications) {
+        setNotifications(user.preferences.notifications);
+      }
     }
+  }, [user]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setErrorMsg(null);
+    setSavedSuccess(false);
+
+    const res = await updateProfile({
+      name: driverName.trim() || undefined,
+      phone: driverPhone.trim(),
+      preferences: {
+        safety_reserve_percent: reservePercent,
+        units,
+        preferred_connector: preferredConnector,
+        route_preference: routePreference,
+        charging_preference: chargingPreference,
+        offline_cache_mode: offlineCacheMode,
+        notifications,
+      },
+    });
+
+    setSaving(false);
+    if (!res.ok) {
+      setErrorMsg(res.error || 'Failed to save preferences.');
+      return;
+    }
+
     setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 3000);
+    window.setTimeout(() => setSavedSuccess(false), 3500);
   };
 
   return (
     <AppLayout>
       <div className="space-y-6 max-w-5xl mx-auto py-2">
         {/* Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#233653] pb-4">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Badge variant="success" icon={<Settings className="w-3.5 h-3.5" />}>
-                System Configuration
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <Badge variant="info" icon={<Settings className="w-3.5 h-3.5" />}>
+                Account & Safety Settings
               </Badge>
-              <span className="text-xs text-slate-400 font-mono">/settings</span>
+              <DataSourceBadge
+                category="user_entered_data"
+                provider={user ? user.email : 'Account Profile'}
+                compact
+              />
             </div>
             <PageTitle gradient>Application Settings & Safety Margins</PageTitle>
             <PageSubtitle>
-              Configure safety battery reserve thresholds, preferred charging networks, notifications, and offline caching.
+              Preferences and the 18% default safety battery reserve are stored per user account.
             </PageSubtitle>
           </div>
 
-          <Badge variant="neutral">Data Lineage: User Preferences</Badge>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => void logout()}
+            leftIcon={<LogOut className="w-4 h-4 text-red-400" />}
+          >
+            Sign Out
+          </Button>
         </div>
 
         {savedSuccess && (
-          <div className="bg-emerald-50 border border-emerald-200 p-4 rounded-2xl flex items-center gap-3 text-xs text-emerald-700 font-bold animate-in fade-in duration-200 shadow-xs">
-            <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-600" />
-            <span>Settings saved successfully! Safety reserve updated to {reservePercent}%.</span>
+          <div className="bg-emerald-500/10 border border-emerald-500/30 p-3.5 rounded-2xl flex items-center gap-3 text-xs text-emerald-200 font-semibold">
+            <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            <span>
+              Settings saved to your account! Safety reserve updated to {reservePercent}%.
+            </span>
           </div>
         )}
 
-        <form onSubmit={handleSave} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {errorMsg && (
+          <div className="bg-red-500/10 border border-red-500/30 p-3.5 rounded-2xl flex items-center gap-3 text-xs text-red-200 font-semibold">
+            <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        <form onSubmit={(e) => void handleSave(e)} className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-6">
-            {/* Safety Reserve Threshold */}
+            {/* 1. Minimum Battery Reserve */}
             <Card variant="solid" className="space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 border-b border-slate-200 pb-3">
-                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2 border-b border-[#233653] pb-3">
+                <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 <span>1. Minimum Battery Reserve Percentage</span>
               </h3>
 
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <label htmlFor="reserve-slider" className="text-xs font-semibold text-slate-700">Safety Buffer Reserve</label>
-                  <span className="text-sm font-extrabold text-emerald-700 font-mono">{reservePercent}% (Default 18%)</span>
+                  <label htmlFor="reserve-slider" className="text-xs font-semibold text-[#F8FAFC]">
+                    Safety Buffer Reserve
+                  </label>
+                  <span className="text-sm font-extrabold text-[#22D3EE] font-mono">
+                    {reservePercent}% (Default 18%)
+                  </span>
                 </div>
 
                 <input
                   id="reserve-slider"
                   type="range"
                   min="10"
-                  max="30"
+                  max="35"
                   step="1"
                   value={reservePercent}
                   onChange={(e) => setReservePercent(Number(e.target.value))}
-                  className="w-full accent-emerald-600 cursor-pointer"
+                  className="w-full accent-[#3B82F6] cursor-pointer"
                 />
 
-                <p className="text-[11px] text-slate-500 leading-relaxed">
-                  ZepGO will flag any journey that drops arrival battery below this reserve (default 18% + 5% margin) as requiring a charger stop.
+                <p className="text-[11px] text-[#94A3B8] leading-relaxed">
+                  ZepGO preserves an 18% safety reserve by default and flags any route dropping arrival SOC below your configured buffer.
                 </p>
               </div>
             </Card>
 
-            {/* Trip & Charging Preferences (Module 30) */}
+            {/* 2. Route & Charging Preferences */}
             <Card variant="solid" className="space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 border-b border-slate-200 pb-3">
-                <Compass className="w-4 h-4 text-emerald-600" />
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2 border-b border-[#233653] pb-3">
+                <Compass className="w-4 h-4 text-[#22D3EE]" />
                 <span>2. Route & Charging Preferences</span>
               </h3>
 
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label htmlFor="route-pref-select" className="text-xs font-semibold text-slate-700 block">Default Route Preference</label>
+                  <label htmlFor="route-pref-select" className="text-xs font-semibold text-[#94A3B8] block">
+                    Default Route Preference
+                  </label>
                   <select
                     id="route-pref-select"
                     value={routePreference}
-                    onChange={(e) => setRoutePreference(e.target.value as any)}
-                    className="w-full bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                    onChange={(e) => setRoutePreference(e.target.value)}
+                    className="w-full bg-[#0D1528] p-3 rounded-xl border border-[#233653] text-xs font-bold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                   >
                     <option value="Fastest Route">Fastest Route (Expressways & High-Speed Corridors)</option>
                     <option value="Energy Efficient">Energy Efficient (Minimum kWh & Elevation Penalties)</option>
@@ -126,92 +205,126 @@ export const SettingsPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="charging-pref-select" className="text-xs font-semibold text-slate-700 block">Charging Preference</label>
+                  <label htmlFor="charging-pref-select" className="text-xs font-semibold text-[#94A3B8] block">
+                    Charging Preference
+                  </label>
                   <select
                     id="charging-pref-select"
                     value={chargingPreference}
-                    onChange={(e) => setChargingPreference(e.target.value as any)}
-                    className="w-full bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                    onChange={(e) => setChargingPreference(e.target.value)}
+                    className="w-full bg-[#0D1528] p-3 rounded-xl border border-[#233653] text-xs font-bold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                   >
                     <option value="Fastest Chargers">Fastest Chargers (60 kW - 120 kW+ DC)</option>
                     <option value="Most Cost Effective">Most Cost Effective (Lowest ₹/kWh Rate)</option>
-                    <option value="Minimum Waiting & Verified Amenities">Minimum Waiting & Verified Amenities (Restrooms, Food)</option>
+                    <option value="Minimum Waiting & Verified Amenities">
+                      Minimum Waiting & Verified Amenities
+                    </option>
                   </select>
                 </div>
               </div>
             </Card>
 
-            {/* Notifications & Alert System */}
+            {/* 3. Alert System Preferences */}
             <Card variant="solid" className="space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 border-b border-slate-200 pb-3">
-                <Bell className="w-4 h-4 text-blue-600" />
-                <span>2. Alert System Preferences</span>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2 border-b border-[#233653] pb-3">
+                <Bell className="w-4 h-4 text-[#3B82F6]" />
+                <span>3. Alert System Preferences</span>
               </h3>
 
-              <div className="space-y-3 text-xs">
-                <label className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer hover:bg-white">
-                  <span className="text-slate-800 font-medium">Battery SOC Safety Alerts</span>
-                  <input
-                    type="checkbox"
-                    checked={notifications.batteryAlerts}
-                    onChange={(e) => setNotifications({ ...notifications, batteryAlerts: e.target.checked })}
-                    className="w-4 h-4 accent-emerald-600"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer hover:bg-white">
-                  <span className="text-slate-800 font-medium">Charger Queue & Availability Warnings</span>
-                  <input
-                    type="checkbox"
-                    checked={notifications.chargerQueueAlerts}
-                    onChange={(e) => setNotifications({ ...notifications, chargerQueueAlerts: e.target.checked })}
-                    className="w-4 h-4 accent-emerald-600"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer hover:bg-white">
-                  <span className="text-slate-800 font-medium">Heavy Traffic & Weather Energy Penalties</span>
-                  <input
-                    type="checkbox"
-                    checked={notifications.trafficAlerts}
-                    onChange={(e) => setNotifications({ ...notifications, trafficAlerts: e.target.checked })}
-                    className="w-4 h-4 accent-emerald-600"
-                  />
-                </label>
-
-                <label className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer hover:bg-white">
-                  <span className="text-slate-800 font-medium">Backup Charger Failover Notifications</span>
-                  <input
-                    type="checkbox"
-                    checked={notifications.backupChargerAlerts}
-                    onChange={(e) => setNotifications({ ...notifications, backupChargerAlerts: e.target.checked })}
-                    className="w-4 h-4 accent-emerald-600"
-                  />
-                </label>
+              <div className="space-y-2.5 text-xs">
+                {[
+                  { key: 'batteryAlerts' as const, label: 'Battery SOC Safety Alerts' },
+                  { key: 'chargerQueueAlerts' as const, label: 'Charger Queue & Availability Warnings' },
+                  { key: 'trafficAlerts' as const, label: 'Heavy Traffic & Weather Energy Penalties' },
+                  { key: 'backupChargerAlerts' as const, label: 'Backup Charger Failover Notifications' },
+                ].map((item) => (
+                  <label
+                    key={item.key}
+                    className="flex items-center justify-between p-3 bg-[#0D1528] rounded-xl border border-[#233653] cursor-pointer hover:border-[#3B82F6]/40"
+                  >
+                    <span className="text-[#F8FAFC] font-medium">{item.label}</span>
+                    <input
+                      type="checkbox"
+                      checked={notifications[item.key]}
+                      onChange={(e) =>
+                        setNotifications({ ...notifications, [item.key]: e.target.checked })
+                      }
+                      className="w-4 h-4 accent-[#3B82F6]"
+                    />
+                  </label>
+                ))}
               </div>
             </Card>
 
-            <Button type="submit" variant="primary" size="lg" fullWidth leftIcon={<Save className="w-4 h-4" />}>
-              Save All Settings
+            <Button
+              type="submit"
+              variant="primary"
+              size="lg"
+              fullWidth
+              isLoading={saving}
+              leftIcon={<Save className="w-4 h-4" />}
+            >
+              Save All Account Settings
             </Button>
           </div>
 
           <div className="lg:col-span-5 space-y-6">
-            {/* Units & Offline Sync */}
+            {/* 4. Driver Profile Details */}
             <Card variant="solid" className="space-y-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2 border-b border-slate-200 pb-3">
-                <Globe className="w-4 h-4 text-amber-600" />
-                <span>3. Regional & Network Settings</span>
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2 border-b border-[#233653] pb-3">
+                <UserIcon className="w-4 h-4 text-[#22D3EE]" />
+                <span>4. Authenticated Account Profile</span>
+              </h3>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="text-[#94A3B8] font-semibold block mb-1">Display Name</label>
+                  <input
+                    type="text"
+                    value={driverName}
+                    onChange={(e) => setDriverName(e.target.value)}
+                    className="w-full bg-[#0D1528] border border-[#233653] rounded-xl px-3 py-2.5 text-sm text-[#F8FAFC]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[#94A3B8] font-semibold block mb-1">Registered Email</label>
+                  <input
+                    type="email"
+                    value={user?.email || ''}
+                    disabled
+                    className="w-full bg-[#080D1B] border border-[#233653] rounded-xl px-3 py-2.5 text-sm text-[#64748B]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[#94A3B8] font-semibold block mb-1">SOS Contact Phone</label>
+                  <input
+                    type="tel"
+                    value={driverPhone}
+                    onChange={(e) => setDriverPhone(e.target.value)}
+                    placeholder="+91 ..."
+                    className="w-full bg-[#0D1528] border border-[#233653] rounded-xl px-3 py-2.5 text-sm text-[#F8FAFC]"
+                  />
+                </div>
+              </div>
+            </Card>
+
+            {/* 5. Regional & Network Settings */}
+            <Card variant="solid" className="space-y-4">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2 border-b border-[#233653] pb-3">
+                <Globe className="w-4 h-4 text-amber-400" />
+                <span>5. Regional & Network Settings</span>
               </h3>
 
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <label htmlFor="distance-unit-select" className="text-xs font-semibold text-slate-700 block">Distance Units</label>
+                  <label htmlFor="distance-unit-select" className="text-xs font-semibold text-[#94A3B8] block">
+                    Distance Units
+                  </label>
                   <select
                     id="distance-unit-select"
                     value={units}
                     onChange={(e) => setUnits(e.target.value as 'km' | 'mi')}
-                    className="w-full bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                    className="w-full bg-[#0D1528] p-3 rounded-xl border border-[#233653] text-xs font-bold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                   >
                     <option value="km">Kilometers (km)</option>
                     <option value="mi">Miles (mi)</option>
@@ -219,32 +332,40 @@ export const SettingsPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1">
-                  <label htmlFor="preferred-connector-select" className="text-xs font-semibold text-slate-700 block">Preferred Charging Network Connector</label>
+                  <label
+                    htmlFor="preferred-connector-select"
+                    className="text-xs font-semibold text-[#94A3B8] block"
+                  >
+                    Preferred Charging Connector
+                  </label>
                   <select
                     id="preferred-connector-select"
                     value={preferredConnector}
                     onChange={(e) => setPreferredConnector(e.target.value)}
-                    className="w-full bg-slate-50 p-3 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                    className="w-full bg-[#0D1528] p-3 rounded-xl border border-[#233653] text-xs font-bold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                   >
                     <option value="CCS2">CCS2 (Recommended)</option>
                     <option value="Type 2">Type 2 AC</option>
                     <option value="GB/T">GB/T</option>
+                    <option value="CHAdeMO">CHAdeMO</option>
                   </select>
                 </div>
 
-                <label className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border border-slate-200 cursor-pointer pt-2 hover:bg-white">
+                <label className="flex items-center justify-between p-3 bg-[#0D1528] rounded-xl border border-[#233653] cursor-pointer hover:border-[#3B82F6]/40">
                   <div className="flex items-center gap-2">
-                    <CloudOff className="w-4 h-4 text-blue-600" />
+                    <CloudOff className="w-4 h-4 text-[#3B82F6]" />
                     <div>
-                      <span className="text-xs font-bold text-slate-900 block">Offline Pre-Route Caching</span>
-                      <span className="text-[10px] text-slate-500">Cache active routes for weak network zones</span>
+                      <span className="text-xs font-bold text-[#F8FAFC] block">Offline Pre-Route Caching</span>
+                      <span className="text-[10px] text-[#64748B]">
+                        Cache active routes for weak network zones
+                      </span>
                     </div>
                   </div>
                   <input
                     type="checkbox"
                     checked={offlineCacheMode}
                     onChange={(e) => setOfflineCacheMode(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-600"
+                    className="w-4 h-4 accent-[#3B82F6]"
                   />
                 </label>
               </div>
@@ -255,3 +376,5 @@ export const SettingsPage: React.FC = () => {
     </AppLayout>
   );
 };
+
+export default SettingsPage;

@@ -9,282 +9,271 @@ import {
   UtensilsCrossed,
   ShieldCheck,
   Sparkles,
-  MapPin,
   ArrowRight,
-  ShoppingBag
+  ShoppingBag,
+  Pause,
+  Play,
+  Info,
 } from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
+import { DataSourceBadge } from '../components/ui/DataSourceBadge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
+import { useAuth } from '../context/AuthContext';
 
 export const ChargingSessionPage: React.FC = () => {
   const navigate = useNavigate();
+  const { activeVehicle, updateVehicle } = useAuth();
+  const primaryCharger = storage.getPrimaryCharger();
 
-  // Active vehicle and charging states
-  const [currentSoc, setCurrentSoc] = useState(22);
+  const initialSoc = activeVehicle?.soc && activeVehicle.soc < 75 ? activeVehicle.soc : 25;
+  const batteryCap = activeVehicle?.batteryCapacity || 40.5;
+  const powerKw = primaryCharger?.chargingSpeed || activeVehicle?.maxChargingSpeed || 60;
+  const ratePerKwh = primaryCharger?.pricePerKwh ?? 20;
+
+  const [startSoc] = useState(initialSoc);
+  const [currentSoc, setCurrentSoc] = useState(initialSoc);
   const targetSoc = 80;
-  const powerKw = 120;
-  const [energyDeliveredKwh, setEnergyDeliveredKwh] = useState(4.2);
-  const [costInr, setCostInr] = useState(88);
-  const [timeRemainingMin, setTimeRemainingMin] = useState(24);
-  const [isCharging, setIsCharging] = useState(true);
+  const [energyDeliveredKwh, setEnergyDeliveredKwh] = useState(0);
+  const [costInr, setCostInr] = useState(0);
+  const [isSimulating, setIsSimulating] = useState(false);
+  const [savingSoc, setSavingSoc] = useState(false);
 
-  // Live charging simulation
+  const kwhRemaining = Math.max(0, ((targetSoc - currentSoc) / 100) * batteryCap);
+  const timeRemainingMin = powerKw > 0 ? Math.max(0, Math.round((kwhRemaining / powerKw) * 60)) : 0;
+
   useEffect(() => {
-    if (!isCharging) return;
+    if (!isSimulating) return;
     const interval = setInterval(() => {
-      setCurrentSoc(prev => {
+      setCurrentSoc((prev) => {
         if (prev >= targetSoc) {
-          setIsCharging(false);
+          setIsSimulating(false);
           return targetSoc;
         }
-        return Number((prev + 0.2).toFixed(1));
+        const next = Math.min(targetSoc, Number((prev + 0.5).toFixed(1)));
+        const deltaKwh = ((next - prev) / 100) * batteryCap;
+        setEnergyDeliveredKwh((e) => Number((e + deltaKwh).toFixed(2)));
+        setCostInr((c) => Math.round(c + deltaKwh * ratePerKwh));
+        return next;
       });
-      setEnergyDeliveredKwh(prev => Number((prev + 0.08).toFixed(2)));
-      setCostInr(prev => Math.round(prev + 1.7));
-      setTimeRemainingMin(prev => Math.max(1, prev > 1 ? prev - 0.1 : 1));
-    }, 2500);
+    }, 1000);
 
     return () => clearInterval(interval);
-  }, [isCharging, targetSoc]);
+  }, [isSimulating, targetSoc, batteryCap, ratePerKwh]);
 
-  const amenities = [
-    {
-      name: 'Saravana Bhavan Highway Hub',
-      category: 'Pure Veg Restaurant & Meals',
-      distance: '80m walk',
-      walkMin: 1,
-      rating: 4.6,
-      status: 'Open Now',
-      facilities: ['South Indian Meals', 'Filter Coffee', 'AC Seating', 'Restrooms'],
-      fitWindow: true
-    },
-    {
-      name: 'Highway Restrooms & Executive Lounge',
-      category: 'Restrooms & Refreshment',
-      distance: '40m walk',
-      walkMin: 1,
-      rating: 4.7,
-      status: 'Open 24/7',
-      facilities: ['Clean Restrooms', 'Baby Care Room', 'Cold Water Dispenser'],
-      fitWindow: true
-    },
-    {
-      name: 'Cafe Coffee Day Express',
-      category: 'Coffee & Snacks',
-      distance: '120m walk',
-      walkMin: 2,
-      rating: 4.3,
-      status: 'Open Now',
-      facilities: ['Espresso', 'Light Sandwiches', 'Free High-Speed WiFi'],
-      fitWindow: true
-    },
-    {
-      name: 'Apollo Pharmacy Express',
-      category: 'Health & First-Aid',
-      distance: '160m walk',
-      walkMin: 2,
-      rating: 4.8,
-      status: 'Open Now',
-      facilities: ['Medicines', 'Electrolytes', 'First Aid'],
-      fitWindow: true
+  const handleFinishSession = async () => {
+    setIsSimulating(false);
+    if (activeVehicle) {
+      setSavingSoc(true);
+      try {
+        await updateVehicle(activeVehicle.id, { soc: Math.round(currentSoc) });
+      } catch {
+        // Proceed cleanly even if update skipped
+      } finally {
+        setSavingSoc(false);
+      }
     }
-  ];
-
-  const handleFinishSession = () => {
-    // Update active vehicle SOC in storage
-    storage.setVehicleData({ soc: Math.round(currentSoc) });
     navigate('/live-journey');
   };
 
   return (
     <AppLayout>
       <div className="space-y-6 max-w-7xl mx-auto py-2">
-        {/* Header Bar */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 pb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#233653] pb-4">
           <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Badge variant="success" icon={<Zap className="w-3.5 h-3.5" />}>
-                Live High-Power DC Session
+            <div className="flex flex-wrap items-center gap-2 mb-1">
+              <Badge variant="warning" icon={<Zap className="w-3.5 h-3.5" />}>
+                Charging Session Simulator
               </Badge>
-              <span className="text-xs text-slate-400 font-mono">/charging-session</span>
+              <DataSourceBadge
+                category="simulated_fallback_data"
+                provider="No OCPP / Vehicle Hardware Link"
+                compact
+              />
             </div>
-            <PageTitle gradient>Charging Session & Smart Amenities</PageTitle>
+            <PageTitle gradient>Charging Session & Break Planner</PageTitle>
             <PageSubtitle>
-              Real-time charging telemetry paired with synchronized break-time activities along your highway corridor.
+              Simulates charge-curve pacing and rest-break timing. Apply updated SOC manually to your saved EV profile when resuming navigation.
             </PageSubtitle>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-bold text-emerald-700 animate-pulse">
-              <span className="w-2 h-2 rounded-full bg-emerald-500" />
-              Charging Optimal
-            </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setIsSimulating((s) => !s)}
+              leftIcon={isSimulating ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
+            >
+              {isSimulating ? 'Pause Simulation' : 'Run Charge Simulation'}
+            </Button>
             <Button
               variant="primary"
               size="sm"
-              onClick={handleFinishSession}
+              isLoading={savingSoc}
+              onClick={() => void handleFinishSession()}
               rightIcon={<ArrowRight className="w-4 h-4" />}
             >
-              Resume Journey
+              {activeVehicle ? 'Apply SOC & Resume' : 'Resume Journey'}
             </Button>
           </div>
         </div>
 
-        {/* Live Charging Telemetry Station Card */}
+        <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2.5">
+          <Info className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+          <span>
+            <strong>Telemetry Note:</strong> Direct OCPP station live telemetry is not connected in browser mode. Use this calculator to estimate charge duration for your EV ({activeVehicle ? `${activeVehicle.brand} ${activeVehicle.model}` : 'Manual Spec'}, {batteryCap} kWh pack) and update your manual SOC.
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-6">
-            <Card variant="solid" className="p-6 space-y-6 bg-white border-slate-200">
-              <div className="flex items-start justify-between border-b border-slate-100 pb-4">
+            <Card variant="solid" className="p-6 space-y-6">
+              <div className="flex items-start justify-between border-b border-[#233653] pb-4">
                 <div>
-                  <span className="text-[10px] text-slate-400 font-bold uppercase tracking-wider block">Connected Station</span>
-                  <h3 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                    <span>Zeon Charging Hub – Salem Highway</span>
-                    <Badge variant="neutral">Bay #02 (CCS2)</Badge>
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase tracking-wider block">
+                    {primaryCharger ? 'Selected Primary Station' : 'Modeled Fast Charger'}
+                  </span>
+                  <h3 className="text-base font-extrabold text-[#F8FAFC] flex flex-wrap items-center gap-2">
+                    <span>{primaryCharger?.name || 'Generic DC Fast Charger'}</span>
+                    <Badge variant="neutral">{primaryCharger?.connector || activeVehicle?.connectorType || 'CCS2'}</Badge>
                   </h3>
-                  <p className="text-xs text-slate-500">NH-544 Salem Bypass, Opp. Saravana Bhavan</p>
+                  <p className="text-xs text-[#94A3B8]">
+                    {primaryCharger?.locationName || 'Select a real station in Chargers to use its power specs'}
+                  </p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Live Power</span>
-                  <div className="text-2xl font-black text-emerald-600 font-mono">{powerKw} kW</div>
-                  <span className="text-[10px] text-slate-500 font-semibold">DC Fast Charge</span>
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase block">Est. Power</span>
+                  <div className="text-2xl font-black text-[#22D3EE] font-mono">{powerKw} kW</div>
+                  <span className="text-[10px] text-[#94A3B8] font-semibold">Simulated Curve</span>
                 </div>
               </div>
 
-              {/* Animated Battery Progress */}
               <div className="space-y-3">
                 <div className="flex justify-between items-baseline text-sm font-bold">
-                  <span className="text-slate-600 flex items-center gap-2">
-                    <BatteryCharging className="w-5 h-5 text-emerald-600 animate-bounce" />
-                    <span>Current Battery: <strong className="text-emerald-700 text-lg font-black">{currentSoc}%</strong></span>
+                  <span className="text-[#94A3B8] flex items-center gap-2">
+                    <BatteryCharging className="w-5 h-5 text-emerald-400" />
+                    <span>
+                      Current Battery: <strong className="text-emerald-400 text-lg font-black font-mono">{currentSoc}%</strong>
+                    </span>
                   </span>
-                  <span className="text-slate-500">Target: <strong className="text-slate-900">{targetSoc}%</strong></span>
+                  <span className="text-[#94A3B8]">
+                    Target: <strong className="text-[#F8FAFC] font-mono">{targetSoc}%</strong>
+                  </span>
                 </div>
 
-                <div className="w-full bg-slate-100 h-4 rounded-full overflow-hidden p-0.5 border border-slate-200">
+                <div className="w-full bg-[#0D1528] h-4 rounded-full overflow-hidden p-0.5 border border-[#233653]">
                   <div
-                    className="bg-linear-to-r from-emerald-500 to-teal-400 h-full rounded-full transition-all duration-700 shadow-xs"
-                    style={{ width: `${(currentSoc / targetSoc) * 100}%` }}
+                    className="bg-linear-to-r from-[#2563EB] to-[#22D3EE] h-full rounded-full transition-all duration-500"
+                    style={{ width: `${Math.min(100, (currentSoc / targetSoc) * 100)}%` }}
                   />
                 </div>
 
-                <div className="flex justify-between text-xs text-slate-500 font-mono">
-                  <span>Starting: 22%</span>
-                  <span>Safety Margin: +58% gained</span>
-                  <span>Target Buffer: 80%</span>
+                <input
+                  type="range"
+                  min={5}
+                  max={100}
+                  value={Math.round(currentSoc)}
+                  onChange={(e) => {
+                    const next = Number(e.target.value);
+                    setCurrentSoc(next);
+                    const delta = Math.max(0, ((next - startSoc) / 100) * batteryCap);
+                    setEnergyDeliveredKwh(Number(delta.toFixed(2)));
+                    setCostInr(Math.round(delta * ratePerKwh));
+                  }}
+                  className="w-full accent-[#3B82F6] cursor-pointer"
+                />
+
+                <div className="flex justify-between text-xs text-[#64748B] font-mono">
+                  <span>Start: {startSoc}%</span>
+                  <span>+{Math.max(0, Number((currentSoc - startSoc).toFixed(1)))}% gained</span>
+                  <span>Target: {targetSoc}%</span>
                 </div>
               </div>
 
-              {/* 4 Real-time Metrics Grid */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-center">
-                  <Clock className="w-4 h-4 text-slate-400 mx-auto mb-1" />
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Time Left</span>
-                  <span className="text-base font-extrabold text-slate-900 font-mono">{Math.round(timeRemainingMin)} min</span>
+                <div className="p-3.5 bg-[#0D1528] rounded-2xl border border-[#233653] text-center">
+                  <Clock className="w-4 h-4 text-[#94A3B8] mx-auto mb-1" />
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase block">Est. Time Left</span>
+                  <span className="text-base font-extrabold text-[#F8FAFC] font-mono">{timeRemainingMin} min</span>
                 </div>
 
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-center">
-                  <Zap className="w-4 h-4 text-amber-500 mx-auto mb-1" />
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Delivered</span>
-                  <span className="text-base font-extrabold text-blue-700 font-mono">{energyDeliveredKwh} kWh</span>
+                <div className="p-3.5 bg-[#0D1528] rounded-2xl border border-[#233653] text-center">
+                  <Zap className="w-4 h-4 text-amber-400 mx-auto mb-1" />
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase block">Delivered</span>
+                  <span className="text-base font-extrabold text-[#3B82F6] font-mono">{energyDeliveredKwh} kWh</span>
                 </div>
 
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-center">
-                  <DollarSign className="w-4 h-4 text-emerald-600 mx-auto mb-1" />
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Total Cost</span>
-                  <span className="text-base font-extrabold text-emerald-700 font-mono">₹{costInr}</span>
+                <div className="p-3.5 bg-[#0D1528] rounded-2xl border border-[#233653] text-center">
+                  <DollarSign className="w-4 h-4 text-emerald-400 mx-auto mb-1" />
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase block">Est. Cost</span>
+                  <span className="text-base font-extrabold text-emerald-400 font-mono">₹{costInr}</span>
                 </div>
 
-                <div className="p-3.5 bg-slate-50 rounded-2xl border border-slate-200 text-center">
-                  <ShieldCheck className="w-4 h-4 text-teal-600 mx-auto mb-1" />
-                  <span className="text-[10px] text-slate-400 font-bold uppercase block">Safety Rate</span>
-                  <span className="text-base font-extrabold text-slate-900">₹21/kWh</span>
+                <div className="p-3.5 bg-[#0D1528] rounded-2xl border border-[#233653] text-center">
+                  <ShieldCheck className="w-4 h-4 text-[#22D3EE] mx-auto mb-1" />
+                  <span className="text-[10px] text-[#64748B] font-bold uppercase block">Tariff Used</span>
+                  <span className="text-base font-extrabold text-[#F8FAFC] font-mono">₹{ratePerKwh}/kWh</span>
                 </div>
               </div>
             </Card>
 
-            {/* Break-Time Synchronization Section */}
-            <Card variant="solid" className="p-5 space-y-4 bg-emerald-50/60 border-emerald-200">
-              <div className="flex items-center justify-between border-b border-emerald-200 pb-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-900 flex items-center gap-2">
-                  <Sparkles className="w-4 h-4 text-emerald-700" />
-                  <span>Synchronized Rest Window ({Math.round(timeRemainingMin)} Minutes)</span>
+            <Card variant="solid" className="p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-[#233653] pb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2">
+                  <Sparkles className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Break Window Planning ({timeRemainingMin} Minutes)</span>
                 </h3>
-                <Badge variant="success">Optimal Break Window</Badge>
+                <Badge variant="info">Rest Guide</Badge>
               </div>
 
-              <p className="text-xs text-emerald-800 leading-relaxed">
-                Your 24-minute charging stop perfectly matches standard break intervals. We have aligned nearby highway amenities so you return right as your pack hits the 80% target.
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
+                Align your stop with real nearby cafés and restrooms so your break ends around the estimated charge target. Visit Smart Stops to find verified places near your route.
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-center text-xs">
-                <div className="p-2.5 bg-white rounded-xl border border-emerald-200 font-bold text-slate-700 flex flex-col items-center gap-1">
-                  <Coffee className="w-4 h-4 text-amber-600" />
-                  <span>Filter Coffee (10m)</span>
+                <div className="p-2.5 bg-[#0D1528] rounded-xl border border-[#233653] font-bold text-[#F8FAFC] flex flex-col items-center gap-1">
+                  <Coffee className="w-4 h-4 text-amber-400" />
+                  <span>Coffee (10m)</span>
                 </div>
-                <div className="p-2.5 bg-white rounded-xl border border-emerald-200 font-bold text-slate-700 flex flex-col items-center gap-1">
-                  <UtensilsCrossed className="w-4 h-4 text-emerald-600" />
-                  <span>Quick Dining (15m)</span>
+                <div className="p-2.5 bg-[#0D1528] rounded-xl border border-[#233653] font-bold text-[#F8FAFC] flex flex-col items-center gap-1">
+                  <UtensilsCrossed className="w-4 h-4 text-emerald-400" />
+                  <span>Meal (20m)</span>
                 </div>
-                <div className="p-2.5 bg-white rounded-xl border border-emerald-200 font-bold text-slate-700 flex flex-col items-center gap-1">
-                  <ShieldCheck className="w-4 h-4 text-blue-600" />
+                <div className="p-2.5 bg-[#0D1528] rounded-xl border border-[#233653] font-bold text-[#F8FAFC] flex flex-col items-center gap-1">
+                  <ShieldCheck className="w-4 h-4 text-[#3B82F6]" />
                   <span>Restroom (5m)</span>
                 </div>
-                <div className="p-2.5 bg-white rounded-xl border border-emerald-200 font-bold text-slate-700 flex flex-col items-center gap-1">
-                  <ShoppingBag className="w-4 h-4 text-purple-600" />
-                  <span>Snacks/Store (5m)</span>
+                <div className="p-2.5 bg-[#0D1528] rounded-xl border border-[#233653] font-bold text-[#F8FAFC] flex flex-col items-center gap-1">
+                  <ShoppingBag className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Supplies (5m)</span>
                 </div>
               </div>
             </Card>
           </div>
 
-          {/* Right Column: Smart Amenities List */}
           <div className="lg:col-span-5 space-y-6">
-            <Card variant="solid" className="p-5 space-y-4 bg-white border-slate-200">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
-                  <Coffee className="w-4 h-4 text-emerald-600" />
-                  <span>Nearby Smart Amenities</span>
+            <Card variant="solid" className="p-5 space-y-4">
+              <div className="flex items-center justify-between border-b border-[#233653] pb-3">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-2">
+                  <Coffee className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Discover Real Rest Stops Nearby</span>
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">Within 200m</span>
               </div>
 
-              <div className="space-y-3">
-                {amenities.map((item) => (
-                  <div
-                    key={item.name}
-                    className="p-3.5 bg-slate-50 hover:bg-slate-100/80 rounded-2xl border border-slate-200 transition-all space-y-2"
-                  >
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-900">{item.name}</h4>
-                        <span className="text-[11px] text-slate-500">{item.category}</span>
-                      </div>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        ★ {item.rating}
-                      </span>
-                    </div>
+              <p className="text-xs text-[#94A3B8] leading-relaxed">
+                Instead of listing static placeholder restaurants, use live Google Places discovery to inspect real cafés, restrooms, and diners around your GPS or route corridor.
+              </p>
 
-                    <div className="flex items-center gap-3 text-xs text-slate-600">
-                      <span className="flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-emerald-600" />
-                        <strong className="text-slate-800">{item.distance}</strong> ({item.walkMin} min)
-                      </span>
-                      <span className="text-emerald-700 font-semibold">• {item.status}</span>
-                    </div>
-
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {item.facilities.map((fac) => (
-                        <span key={fac} className="px-2 py-0.5 rounded text-[10px] font-medium bg-white border border-slate-200 text-slate-600">
-                          {fac}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                ))}
+              <div className="space-y-2.5">
+                <Button variant="primary" fullWidth onClick={() => navigate('/smart-stops')}>
+                  Find Real Cafés & Rest Stops
+                </Button>
+                <Button variant="secondary" fullWidth onClick={() => navigate('/chargers')}>
+                  Select Real Primary Charger
+                </Button>
               </div>
             </Card>
           </div>

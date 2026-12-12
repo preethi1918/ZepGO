@@ -6,13 +6,14 @@ import { Button } from '../ui/Button';
 import { PanelStateNotice } from './PanelStateNotice';
 import {
   fetchMaintenanceDiagnostics,
-  type MaintenanceDiagnoseResponse
+  type MaintenanceDiagnoseResponse,
 } from '../../services/intelligenceApi';
-import { storage } from '../../utils/storage';
+import { useAuth } from '../../context/AuthContext';
 
 export const VehicleDiagnosticsPanel: React.FC = () => {
-  const vehicle = storage.getVehicleData();
-  const expectedEff = vehicle.efficiency ? Number((1000 / vehicle.efficiency).toFixed(2)) : 6.8;
+  const { activeVehicle } = useAuth();
+  const vehicleId = activeVehicle?.id || 'baseline-ev';
+  const expectedEff = activeVehicle?.efficiency ? Number((1000 / activeVehicle.efficiency).toFixed(2)) : 6.8;
 
   const [observedDist, setObservedDist] = useState(142);
   const [observedEnergy, setObservedEnergy] = useState(21.0);
@@ -28,7 +29,7 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
 
   const performFetch = useCallback(async () => {
     const res = await fetchMaintenanceDiagnostics({
-      vehicle_id: vehicle.id || 'v-nexon-ev-max',
+      vehicle_id: vehicleId,
       observed_distance_km: observedDist,
       observed_energy_kwh: observedEnergy,
       expected_efficiency_km_kwh: expectedEff,
@@ -49,7 +50,7 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
       setError(res.error || 'Could not reach maintenance diagnostics service');
     }
     setLoading(false);
-  }, [vehicle.id, expectedEff, observedDist, observedEnergy, includeSensors, tirePsi, batteryTemp, cellDeltaMv, regenEff]);
+  }, [vehicleId, expectedEff, observedDist, observedEnergy, includeSensors, tirePsi, batteryTemp, cellDeltaMv, regenEff]);
 
   const runDiagnostics = useCallback(async () => {
     setLoading(true);
@@ -61,25 +62,20 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
     void performFetch();
   }, [performFetch]);
 
-  const statusBadgeVariant =
-    data?.overall_status === 'NORMAL'
-      ? 'success'
-      : data?.overall_status === 'WATCH'
-      ? 'warning'
-      : 'warning';
+  const statusBadgeVariant = data?.overall_status === 'NORMAL' ? 'success' : 'warning';
 
   return (
-    <Card variant="solid" className="p-6 space-y-5 bg-white border-slate-200">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+    <Card variant="solid" className="p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#233653] pb-4">
         <div>
           <div className="flex items-center gap-2 mb-1">
-            <Wrench className="w-4 h-4 text-amber-600" />
-            <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+            <Wrench className="w-4 h-4 text-[#F59E0B]" />
+            <h3 className="text-sm font-bold text-[#F8FAFC] uppercase tracking-wider">
               Predictive Vehicle Maintenance & Diagnostics
             </h3>
           </div>
-          <p className="text-xs text-slate-500">
-            Reuses Isolation Forest anomaly detection across efficiency & optional vehicle telemetry without fabricating unmeasured faults.
+          <p className="text-xs text-[#94A3B8]">
+            Runs Isolation Forest anomaly detection across observed consumption & optional OBD/TPMS inputs without fabricating unmeasured faults.
           </p>
         </div>
 
@@ -113,12 +109,12 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
       </div>
 
       {/* Diagnostic Inputs */}
-      <div className="space-y-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs">
+      <div className="space-y-3 p-4 rounded-2xl bg-[#0D1528] border border-[#233653] text-xs">
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-1">
-            <div className="flex justify-between font-bold text-slate-700">
+            <div className="flex justify-between font-semibold text-[#F8FAFC]">
               <span>Trip Distance Observed</span>
-              <span className="font-mono">{observedDist} km</span>
+              <span className="font-mono text-[#22D3EE] tabular-nums">{observedDist} km</span>
             </div>
             <input
               type="range"
@@ -126,14 +122,14 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
               max="350"
               value={observedDist}
               onChange={(e) => setObservedDist(Number(e.target.value))}
-              className="w-full accent-emerald-600"
+              className="w-full accent-[#22D3EE]"
             />
           </div>
 
           <div className="space-y-1">
-            <div className="flex justify-between font-bold text-slate-700">
+            <div className="flex justify-between font-semibold text-[#F8FAFC]">
               <span>Energy Consumed</span>
-              <span className="font-mono">{observedEnergy} kWh</span>
+              <span className="font-mono text-[#3B82F6] tabular-nums">{observedEnergy} kWh</span>
             </div>
             <input
               type="range"
@@ -142,38 +138,38 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
               step="0.5"
               value={observedEnergy}
               onChange={(e) => setObservedEnergy(Number(e.target.value))}
-              className="w-full accent-blue-600"
+              className="w-full accent-[#3B82F6]"
             />
           </div>
 
-          <label className="flex items-center justify-between p-2.5 rounded-xl bg-white border border-slate-200 cursor-pointer">
-            <span className="font-bold text-slate-700">Include Optional OBD/TPMS Sensors</span>
+          <label className="flex items-center justify-between p-2.5 rounded-xl bg-[#111D33] border border-[#233653] cursor-pointer">
+            <span className="font-semibold text-[#F8FAFC]">Include Optional OBD/TPMS Sensors</span>
             <input
               type="checkbox"
               checked={includeSensors}
               onChange={(e) => setIncludeSensors(e.target.checked)}
-              className="w-4 h-4 accent-emerald-600"
+              className="w-4 h-4 accent-[#3B82F6]"
             />
           </label>
         </div>
 
         {includeSensors && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-200">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-[#233653]">
             <div>
-              <label className="font-semibold text-slate-600 block mb-1">Tyre PSI ({tirePsi})</label>
-              <input type="range" min="20" max="42" value={tirePsi} onChange={(e) => setTirePsi(Number(e.target.value))} className="w-full accent-amber-600" />
+              <label className="font-semibold text-[#94A3B8] block mb-1">Tyre PSI ({tirePsi})</label>
+              <input type="range" min="20" max="42" value={tirePsi} onChange={(e) => setTirePsi(Number(e.target.value))} className="w-full accent-[#F59E0B]" />
             </div>
             <div>
-              <label className="font-semibold text-slate-600 block mb-1">Pack Temp ({batteryTemp}°C)</label>
-              <input type="range" min="0" max="58" value={batteryTemp} onChange={(e) => setBatteryTemp(Number(e.target.value))} className="w-full accent-rose-600" />
+              <label className="font-semibold text-[#94A3B8] block mb-1">Pack Temp ({batteryTemp}°C)</label>
+              <input type="range" min="0" max="58" value={batteryTemp} onChange={(e) => setBatteryTemp(Number(e.target.value))} className="w-full accent-[#EF4444]" />
             </div>
             <div>
-              <label className="font-semibold text-slate-600 block mb-1">Cell Delta ({cellDeltaMv} mV)</label>
-              <input type="range" min="5" max="120" value={cellDeltaMv} onChange={(e) => setCellDeltaMv(Number(e.target.value))} className="w-full accent-purple-600" />
+              <label className="font-semibold text-[#94A3B8] block mb-1">Cell Delta ({cellDeltaMv} mV)</label>
+              <input type="range" min="5" max="120" value={cellDeltaMv} onChange={(e) => setCellDeltaMv(Number(e.target.value))} className="w-full accent-[#22D3EE]" />
             </div>
             <div>
-              <label className="font-semibold text-slate-600 block mb-1">Regen Capture ({regenEff}%)</label>
-              <input type="range" min="15" max="85" value={regenEff} onChange={(e) => setRegenEff(Number(e.target.value))} className="w-full accent-emerald-600" />
+              <label className="font-semibold text-[#94A3B8] block mb-1">Regen Capture ({regenEff}%)</label>
+              <input type="range" min="15" max="85" value={regenEff} onChange={(e) => setRegenEff(Number(e.target.value))} className="w-full accent-[#22C55E]" />
             </div>
           </div>
         )}
@@ -183,61 +179,62 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
 
       {!loading && !error && data && (
         <div className="space-y-4">
-          {/* Metrics */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Observed Efficiency</span>
-              <span className="text-2xl font-black text-slate-900 font-mono">{data.observed_efficiency_km_kwh} km/kWh</span>
-              <span className="text-[11px] text-slate-500 block">
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#233653]">
+              <span className="text-[10px] font-bold uppercase text-[#94A3B8] block">Observed Efficiency</span>
+              <span className="text-2xl font-extrabold text-[#F8FAFC] font-mono tabular-nums">
+                {data.observed_efficiency_km_kwh} km/kWh
+              </span>
+              <span className="text-[11px] text-[#94A3B8] block tabular-nums">
                 Baseline: {data.expected_efficiency_km_kwh} km/kWh ({data.efficiency_deviation_percent >= 0 ? '+' : ''}
                 {data.efficiency_deviation_percent}%)
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Isolation Forest Score</span>
-              <span className="text-2xl font-black text-slate-900 font-mono">
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#233653]">
+              <span className="text-[10px] font-bold uppercase text-[#94A3B8] block">Isolation Forest Score</span>
+              <span className="text-2xl font-extrabold text-[#F8FAFC] font-mono tabular-nums">
                 {data.isolation_forest_anomaly.anomaly_score}
               </span>
-              <span className={`text-[11px] font-bold block ${data.isolation_forest_anomaly.is_anomaly ? 'text-amber-700' : 'text-emerald-700'}`}>
+              <span className={`text-[11px] font-semibold block ${data.isolation_forest_anomaly.is_anomaly ? 'text-[#F59E0B]' : 'text-[#22C55E]'}`}>
                 {data.isolation_forest_anomaly.is_anomaly ? 'Consumption Outlier Flagged' : 'Within Normal Distribution'}
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Sensor Telemetry Coverage</span>
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#233653]">
+              <span className="text-[10px] font-bold uppercase text-[#94A3B8] block">Sensor Telemetry Coverage</span>
               <div className="flex flex-wrap gap-1.5 mt-2">
                 {Object.entries(data.telemetry_coverage).map(([key, status]) => (
                   <span
                     key={key}
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
                       status === 'measured'
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        : 'bg-slate-100 text-slate-500 border-slate-200'
+                        ? 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35'
+                        : 'bg-[#111D33] text-[#94A3B8] border-[#233653]'
                     }`}
                   >
-                    {key.replace(/_/g, ' ')}: {status === 'measured' ? 'Measured' : 'N/A'}
+                    {key.replace(/_/g, ' ')}: {status === 'measured' ? 'Measured' : 'Not Connected'}
                   </span>
                 ))}
               </div>
             </div>
           </div>
 
-          {/* Summary */}
-          <div className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-            data.overall_status === 'NORMAL'
-              ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-              : 'bg-amber-50 border-amber-300 text-amber-950'
-          }`}>
+          <div
+            className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+              data.overall_status === 'NORMAL'
+                ? 'bg-[#22C55E]/10 border-[#22C55E]/35 text-[#86EFAC]'
+                : 'bg-[#F59E0B]/10 border-[#F59E0B]/40 text-[#FCD34D]'
+            }`}
+          >
             {data.overall_status === 'NORMAL' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <CheckCircle2 className="w-4 h-4 text-[#22C55E] shrink-0 mt-0.5" />
             ) : (
-              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <AlertTriangle className="w-4 h-4 text-[#F59E0B] shrink-0 mt-0.5" />
             )}
             <span>{data.diagnostic_summary}</span>
           </div>
 
-          {/* Warnings List */}
           {data.warnings.length > 0 && (
             <div className="space-y-3">
               {data.warnings.map((w) => (
@@ -245,23 +242,25 @@ export const VehicleDiagnosticsPanel: React.FC = () => {
                   key={w.code}
                   className={`p-4 rounded-2xl border text-xs space-y-2 ${
                     w.severity === 'URGENT'
-                      ? 'bg-rose-50 border-rose-300'
+                      ? 'bg-[#EF4444]/10 border-[#EF4444]/40'
                       : w.severity === 'WARNING'
-                      ? 'bg-amber-50 border-amber-300'
-                      : 'bg-slate-50 border-slate-200'
+                        ? 'bg-[#F59E0B]/10 border-[#F59E0B]/40'
+                        : 'bg-[#0D1528] border-[#233653]'
                   }`}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="font-extrabold text-slate-900 flex items-center gap-1.5">
-                      <Activity className="w-3.5 h-3.5 text-amber-600" />
-                      <span>{w.title} ({w.component})</span>
+                    <span className="font-bold text-[#F8FAFC] flex items-center gap-1.5">
+                      <Activity className="w-3.5 h-3.5 text-[#F59E0B]" />
+                      <span>
+                        {w.title} ({w.component})
+                      </span>
                     </span>
-                    <Badge variant={w.severity === 'URGENT' ? 'warning' : 'info'}>{w.severity}</Badge>
+                    <Badge variant={w.severity === 'URGENT' ? 'error' : 'warning'}>{w.severity}</Badge>
                   </div>
-                  <p className="text-slate-700">{w.explanation}</p>
-                  <div className="p-2.5 rounded-xl bg-white/90 border border-slate-200 text-[11px]">
-                    <strong className="text-slate-900">Recommended Inspection:</strong> {w.recommended_action}
-                    <span className="block text-slate-500 font-mono mt-0.5">Evidence: {w.evidence}</span>
+                  <p className="text-[#94A3B8]">{w.explanation}</p>
+                  <div className="p-2.5 rounded-xl bg-[#111D33] border border-[#233653] text-[11px] text-[#94A3B8]">
+                    <strong className="text-[#F8FAFC]">Recommended Inspection:</strong> {w.recommended_action}
+                    <span className="block text-[#64748B] font-mono mt-0.5">Evidence: {w.evidence}</span>
                   </div>
                 </div>
               ))}

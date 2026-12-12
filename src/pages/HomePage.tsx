@@ -1,22 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { AppLayout } from '../layouts/AppLayout';
-import { RouteMap } from '../components/dashboard/RouteMap';
-import { FeatureCard } from '../components/dashboard/FeatureCard';
-import { Card } from '../components/ui/Card';
-import { Button } from '../components/ui/Button';
-import { Badge } from '../components/ui/Badge';
-import { 
-  MapPin, 
-  Navigation, 
-  Battery, 
-  Car, 
-  Zap, 
-  Compass, 
-  ShieldAlert, 
-  Plus, 
-  Sparkles, 
-  RefreshCw, 
+import {
+  MapPin,
+  Navigation,
+  Battery,
+  Car,
+  Zap,
+  Compass,
+  ShieldAlert,
+  RefreshCw,
   Sliders,
   CheckCircle2,
   AlertTriangle,
@@ -25,476 +17,647 @@ import {
   Mountain,
   History,
   BarChart3,
-  LifeBuoy
+  LifeBuoy,
+  Sparkles,
+  ExternalLink,
+  Plus,
 } from 'lucide-react';
-import { storage } from '../utils/storage';
-import { findRoute } from '../data/mockRoutes';
+import { AppLayout } from '../layouts/AppLayout';
+import { RouteMap } from '../components/dashboard/RouteMap';
+import { FeatureCard } from '../components/dashboard/FeatureCard';
+import { Card } from '../components/ui/Card';
+import { Button } from '../components/ui/Button';
+import { Badge } from '../components/ui/Badge';
+import { DataSourceBadge } from '../components/ui/DataSourceBadge';
+import { LocationInput } from '../components/LocationInput';
+import { storage, EV_PRESET_TEMPLATES } from '../utils/storage';
 import { calculateDynamicJourneyDecision, calculateTripPlan } from '../utils/batteryEngine';
+import { findRoute } from '../data/mockRoutes';
+import { useAuth } from '../context/AuthContext';
+import { useLocationContext } from '../context/LocationContext';
+import {
+  fetchLiveWeatherForPoint,
+  useEvChargerDiscovery,
+  useGeocodingService,
+  useRouteCalculationService,
+} from '../services/mapsService';
 import type { DynamicDecisionResult } from '../utils/batteryEngine';
-import type { RoadCondition, TrafficCondition, WeatherCondition } from '../types';
+import type {
+  Charger,
+  GeoLocationPoint,
+  LiveRouteOption,
+  RoadCondition,
+  TrafficCondition,
+  TripCalculationResult,
+  WeatherCondition,
+} from '../types';
 
 export const HomePage: React.FC = () => {
   const navigate = useNavigate();
+  const { activeVehicle, safetyReserve } = useAuth();
+  const {
+    reading,
+    gpsStatus,
+    gpsError,
+    isLowAccuracy,
+    requestCurrentPosition,
+    originPoint,
+    setOriginPoint,
+    destinationPoint,
+    setDestinationPoint,
+  } = useLocationContext();
 
-  // UX Workflow State: false = Trip Planning Input screen, true = Journey Results & Live Map screen
+  const { geocodeAddress, reverseGeocode } = useGeocodingService();
+  const { computeRealRoutes } = useRouteCalculationService();
+  const { discoverChargers } = useEvChargerDiscovery();
+
   const [hasPlannedJourney, setHasPlannedJourney] = useState<boolean>(false);
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
+  const [gpsLoading, setGpsLoading] = useState<boolean>(false);
+  const [pickTarget, setPickTarget] = useState<'origin' | 'destination' | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [liveWeatherSummary, setLiveWeatherSummary] = useState<string | null>(null);
 
-  // Form Inputs (Default Scenario: Salem -> Coimbatore, Tata Nexon EV Max, 62% SOC)
-  const [origin, setOrigin] = useState<string>('Salem');
-  const [destination, setDestination] = useState<string>('Coimbatore');
-  const [destinationDistanceKm, setDestinationDistanceKm] = useState<number>(142);
-  const [batterySoc, setBatterySoc] = useState<number>(62);
-  const [vehicleModel, setVehicleModel] = useState<string>('Tata Nexon EV Max');
-  const [batteryCapacity, setBatteryCapacity] = useState<number>(40.5);
-  const [baseEfficiency, setBaseEfficiency] = useState<number>(147);
-  const [connectorType, setConnectorType] = useState<string>('CCS2');
+  const [origin, setOrigin] = useState<string>(() => originPoint?.address || originPoint?.label || '');
+  const [destination, setDestination] = useState<string>(() => destinationPoint?.address || destinationPoint?.label || '');
   const [viaStop, setViaStop] = useState<string>('');
+  const [stopPoint, setStopPoint] = useState<GeoLocationPoint | null>(null);
 
-  // Environmental Condition Selectors
-  const [trafficCondition, setTrafficCondition] = useState<TrafficCondition>('heavy');
+  // Synced from user's isolated activeVehicle when present, otherwise manual custom calculation inputs
+  const [batterySoc, setBatterySoc] = useState<number>(() => activeVehicle?.soc ?? 70);
+  const [socIsSimulatedPreset, setSocIsSimulatedPreset] = useState<boolean>(false);
+  const [vehicleModel, setVehicleModel] = useState<string>(() =>
+    activeVehicle ? `${activeVehicle.brand} ${activeVehicle.model}`.trim() : 'Custom EV Spec'
+  );
+  const [batteryCapacity, setBatteryCapacity] = useState<number>(() => activeVehicle?.batteryCapacity ?? 40.5);
+  const [baseEfficiency, setBaseEfficiency] = useState<number>(() => activeVehicle?.efficiency ?? 150);
+  const [connectorType, setConnectorType] = useState<string>(() => activeVehicle?.connectorType ?? 'CCS2');
+
+  const [trafficCondition, setTrafficCondition] = useState<TrafficCondition>('normal');
   const [weatherCondition, setWeatherCondition] = useState<WeatherCondition>('clear');
   const [roadCondition, setRoadCondition] = useState<RoadCondition>('good');
 
-  useEffect(() => {
-    const v = storage.getVehicleData();
-    if (v.model) setVehicleModel(v.model);
-    if (v.batteryCapacity) setBatteryCapacity(v.batteryCapacity);
-    if (v.soc) setBatterySoc(v.soc);
-    if (v.connectorType) setConnectorType(v.connectorType);
-    if (v.efficiency) setBaseEfficiency(v.efficiency);
-  }, []);
+  const [plannedResult, setPlannedResult] = useState<TripCalculationResult | null>(null);
+  const [computedRoutes, setComputedRoutes] = useState<LiveRouteOption[]>([]);
+  const [discoveredChargers, setDiscoveredChargers] = useState<Charger[]>([]);
+  const [chargerProvider, setChargerProvider] = useState<string>('');
+  const [isSimulatedFallbackRun, setIsSimulatedFallbackRun] = useState<boolean>(false);
 
-  // Calculate Dynamic Decision live on every parameter change
+  useEffect(() => {
+    if (activeVehicle) {
+      setVehicleModel(`${activeVehicle.brand} ${activeVehicle.model}`.trim());
+      setBatteryCapacity(activeVehicle.batteryCapacity);
+      setBatterySoc(activeVehicle.soc);
+      setConnectorType(activeVehicle.connectorType);
+      setBaseEfficiency(activeVehicle.efficiency);
+    }
+  }, [activeVehicle]);
+
+  const activeDistanceKm = plannedResult?.route.distanceKm ?? 0;
+
   const dynamicResult: DynamicDecisionResult = calculateDynamicJourneyDecision(
     batteryCapacity,
     batterySoc,
-    destinationDistanceKm,
+    activeDistanceKm > 0 ? activeDistanceKm : 100,
     baseEfficiency,
     trafficCondition,
     weatherCondition,
-    roadCondition
+    roadCondition,
+    safetyReserve
   );
 
-  // Quick Action: Autofill current location
-  const handleUseCurrentLocation = () => {
-    setOrigin('Chennai Central, TN');
+  const handleUseCurrentLocation = async () => {
+    setGpsLoading(true);
+    setErrorMsg(null);
+    const fix = await requestCurrentPosition();
+    if (fix) {
+      const resolved = await reverseGeocode(fix.lat, fix.lng);
+      const point: GeoLocationPoint = {
+        ...resolved,
+        source: 'gps',
+        accuracyMeters: fix.accuracyMeters,
+      };
+      setOriginPoint(point);
+      setOrigin(point.address || point.label);
+
+      const wx = await fetchLiveWeatherForPoint(fix.lat, fix.lng);
+      if (wx) {
+        if (wx.rainfall_mm_hr >= 7.5) setWeatherCondition('rain');
+        else if (wx.temperature_c >= 38 || wx.temperature_c <= 5) setWeatherCondition('extreme');
+        else setWeatherCondition('clear');
+        setLiveWeatherSummary(
+          `${wx.condition_label}, ${wx.temperature_c}°C, Wind ${wx.wind_speed_kmh} km/h (Open-Meteo)`
+        );
+      }
+    }
+    setGpsLoading(false);
   };
 
-  // Submit Handler: Process Trip Planning Input -> Journey Results
-  const handlePlanJourney = (e: React.FormEvent) => {
-    e.preventDefault();
-    setIsAnalyzing(true);
+  const handleMapClick = async (coords: { lat: number; lng: number }) => {
+    if (!pickTarget) return;
+    const resolved = await reverseGeocode(coords.lat, coords.lng);
+    const pt: GeoLocationPoint = {
+      ...resolved,
+      source: 'manual_coords',
+    };
+    if (pickTarget === 'origin') {
+      setOriginPoint(pt);
+      setOrigin(pt.address || pt.label);
+    } else {
+      setDestinationPoint(pt);
+      setDestination(pt.address || pt.label);
+    }
+    setPickTarget(null);
+  };
 
-    const activeRoute = findRoute(origin, destination, viaStop);
-    const updatedRoute = { ...activeRoute, distanceKm: destinationDistanceKm };
-    const tripResult = calculateTripPlan(
-      updatedRoute,
+  const handlePlanJourney = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!origin.trim() || !destination.trim()) {
+      setErrorMsg('Please enter or select both an Origin and Destination.');
+      return;
+    }
+
+    setIsAnalyzing(true);
+    setErrorMsg(null);
+    setIsSimulatedFallbackRun(false);
+
+    try {
+      const resolvedOrigin = originPoint || (await geocodeAddress(origin));
+      const resolvedDest = destinationPoint || (await geocodeAddress(destination));
+
+      if (!resolvedOrigin) {
+        setErrorMsg(`Unable to find coordinates for "${origin}". Choose a place from suggestions or click "Use My GPS".`);
+        setIsAnalyzing(false);
+        return;
+      }
+      if (!resolvedDest) {
+        setErrorMsg(`Unable to find coordinates for "${destination}". Choose a place from suggestions or Pick on Map.`);
+        setIsAnalyzing(false);
+        return;
+      }
+
+      setOriginPoint(resolvedOrigin);
+      setDestinationPoint(resolvedDest);
+
+      const resolvedStop = viaStop.trim() ? stopPoint || (await geocodeAddress(viaStop)) : null;
+
+      const wx = await fetchLiveWeatherForPoint(resolvedOrigin.lat, resolvedOrigin.lng);
+      let effectiveWeather = weatherCondition;
+      if (wx) {
+        if (wx.rainfall_mm_hr >= 7.5) effectiveWeather = 'rain';
+        else if (wx.temperature_c >= 38 || wx.temperature_c <= 5) effectiveWeather = 'extreme';
+        setWeatherCondition(effectiveWeather);
+        setLiveWeatherSummary(
+          `${wx.condition_label}, ${wx.temperature_c}°C, Wind ${wx.wind_speed_kmh} km/h (Open-Meteo)`
+        );
+      }
+
+      const routeRes = await computeRealRoutes({
+        origin: { lat: resolvedOrigin.lat, lng: resolvedOrigin.lng },
+        destination: { lat: resolvedDest.lat, lng: resolvedDest.lng },
+        intermediates: resolvedStop ? [{ lat: resolvedStop.lat, lng: resolvedStop.lng }] : undefined,
+        batteryCapacityKwh: batteryCapacity,
+        currentSocPercent: batterySoc,
+        vehicleEfficiencyKmKwh: baseEfficiency > 0 ? 1000 / baseEfficiency : 6.7,
+        temperatureC: wx?.temperature_c,
+        trafficFactor:
+          trafficCondition === 'congested'
+            ? 1.2
+            : trafficCondition === 'heavy'
+              ? 1.12
+              : trafficCondition === 'moderate'
+                ? 1.05
+                : 1.0,
+      });
+
+      if (routeRes.routes.length === 0) {
+        setErrorMsg(routeRes.error || 'Google Routes API could not calculate a road route between those points.');
+        setIsAnalyzing(false);
+        return;
+      }
+
+      const primaryRoute = routeRes.routes[0];
+      setComputedRoutes(routeRes.routes);
+
+      const tripResult = calculateTripPlan(
+        {
+          origin: resolvedOrigin.address || resolvedOrigin.label,
+          destination: resolvedDest.address || resolvedDest.label,
+          distanceKm: primaryRoute.distanceKm,
+          travelTimeText: primaryRoute.durationText,
+          durationMinutes: primaryRoute.durationMinutes,
+          stops: viaStop.trim() ? [viaStop.trim()] : undefined,
+          originCoords: { lat: resolvedOrigin.lat, lng: resolvedOrigin.lng },
+          destinationCoords: { lat: resolvedDest.lat, lng: resolvedDest.lng },
+          path: primaryRoute.path,
+          steps: primaryRoute.steps,
+          elevationGainM: primaryRoute.elevationGainM,
+          elevationLossM: primaryRoute.elevationLossM,
+          routeProvider: primaryRoute.provider,
+          isLiveRoute: true,
+          hasTrafficData: primaryRoute.hasTrafficData,
+        },
+        'Fastest',
+        { traffic: trafficCondition, weather: effectiveWeather, road: roadCondition },
+        'Now',
+        {
+          id: activeVehicle?.id || 'manual_calc',
+          brand: activeVehicle?.brand || vehicleModel.split(' ')[0] || 'EV',
+          model: activeVehicle?.model || vehicleModel,
+          soc: batterySoc,
+          batteryCapacity,
+          efficiency: baseEfficiency,
+          connectorType,
+          maxChargingSpeed: activeVehicle?.maxChargingSpeed || 120,
+          status: 'Active',
+          currentLocation: resolvedOrigin.label,
+          vehicleStatus: 'Normal',
+        },
+        safetyReserve
+      );
+
+      tripResult.socSource = socIsSimulatedPreset ? 'simulated_fallback_data' : 'user_entered_data';
+      tripResult.alternativeRoutes = routeRes.routes;
+      setPlannedResult(tripResult);
+      storage.setActiveTrip(tripResult);
+
+      const midPt =
+        primaryRoute.path.length > 0
+          ? primaryRoute.path[Math.floor(primaryRoute.path.length / 2)]
+          : { lat: resolvedDest.lat, lng: resolvedDest.lng };
+
+      const chRes = await discoverChargers({
+        center: midPt,
+        radiusMeters: 30000,
+        routePath: primaryRoute.path,
+      });
+
+      setDiscoveredChargers(chRes.chargers);
+      setChargerProvider(chRes.provider);
+      storage.setDiscoveredChargers(chRes.chargers);
+      if (chRes.chargers[0]) storage.setPrimaryCharger(chRes.chargers[0]);
+      if (chRes.chargers[1]) storage.setBackupCharger(chRes.chargers[1]);
+
+      setHasPlannedJourney(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to calculate journey.');
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  // Explicit Simulated Offline Scenario Runner (strictly isolated from garage vehicles & trip history)
+  const runSimulatedScenario = (scenario: number) => {
+    setErrorMsg(null);
+    setSocIsSimulatedPreset(true);
+    const simOrigin = 'Chennai';
+    let simDest = 'Kanchipuram';
+    let simDist = 100;
+    let simSoc = 90;
+    let simTraffic: TrafficCondition = 'normal';
+    let simWeather: WeatherCondition = 'clear';
+
+    if (scenario === 2) {
+      simDest = 'Vellore';
+      simDist = 180;
+      simSoc = 55;
+      simTraffic = 'heavy';
+    } else if (scenario === 3) {
+      simDest = 'Tirupati';
+      simDist = 150;
+      simSoc = 25;
+      simTraffic = 'heavy';
+      simWeather = 'rain';
+    } else if (scenario === 4) {
+      simDest = 'Tambaram';
+      simDist = 25;
+      simSoc = 30;
+    }
+
+    setOrigin(simOrigin);
+    setDestination(simDest);
+    setOriginPoint(null);
+    setDestinationPoint(null);
+    setBatterySoc(simSoc);
+    setTrafficCondition(simTraffic);
+    setWeatherCondition(simWeather);
+    setRoadCondition('good');
+
+    const fallbackRoute = { ...findRoute(simOrigin, simDest, viaStop), distanceKm: simDist, isLiveRoute: false };
+    const simResult = calculateTripPlan(
+      fallbackRoute,
       'Fastest',
-      { traffic: trafficCondition, weather: weatherCondition, road: roadCondition },
-      '08:00 AM',
+      { traffic: simTraffic, weather: simWeather, road: 'good' },
+      'Simulated Demo',
       {
-        id: 'user_veh',
-        brand: vehicleModel.split(' ')[0] || 'Tata',
-        model: vehicleModel,
-        soc: batterySoc,
+        id: 'sim_veh',
+        brand: activeVehicle?.brand || 'Simulated',
+        model: activeVehicle?.model || vehicleModel,
+        soc: simSoc,
         batteryCapacity,
         efficiency: baseEfficiency,
         connectorType,
-        maxChargingSpeed: 150,
+        maxChargingSpeed: 120,
         status: 'Active',
-        currentLocation: origin,
-        vehicleStatus: 'Normal'
-      }
+        currentLocation: simOrigin,
+        vehicleStatus: 'Normal',
+      },
+      safetyReserve
     );
-
-    try {
-      localStorage.setItem('zepgo_active_trip', JSON.stringify(tripResult));
-    } catch (err) {
-      console.error('Failed to save trip result', err);
-    }
-
-    setTimeout(() => {
-      setIsAnalyzing(false);
-      setHasPlannedJourney(true);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 400);
-  };
-
-  // Quick Demo Scenario Preset Loaders
-  const loadScenario = (scenario: number) => {
-    switch (scenario) {
-      case 1:
-        // Scenario 1 — High Battery (90% SOC, 100 km) -> No Charging Required
-        setOrigin('Chennai');
-        setDestination('Kanchipuram');
-        setDestinationDistanceKm(100);
-        setBatterySoc(90);
-        setTrafficCondition('normal');
-        setWeatherCondition('clear');
-        setRoadCondition('good');
-        break;
-      case 2:
-        // Scenario 2 — Medium Battery (55% SOC, 180 km) -> Charging Required
-        setOrigin('Chennai');
-        setDestination('Vellore');
-        setDestinationDistanceKm(180);
-        setBatterySoc(55);
-        setTrafficCondition('heavy');
-        setWeatherCondition('clear');
-        setRoadCondition('good');
-        break;
-      case 3:
-        // Scenario 3 — Low Battery (25% SOC, 150 km) -> Charging Required (Critical)
-        setOrigin('Chennai');
-        setDestination('Tirupati');
-        setDestinationDistanceKm(150);
-        setBatterySoc(25);
-        setTrafficCondition('heavy');
-        setWeatherCondition('rain');
-        setRoadCondition('good');
-        break;
-      case 4:
-        // Scenario 4 — Short Trip (30% SOC, 25 km) -> No Charging Required
-        setOrigin('Chennai');
-        setDestination('Tambaram');
-        setDestinationDistanceKm(25);
-        setBatterySoc(30);
-        setTrafficCondition('normal');
-        setWeatherCondition('clear');
-        setRoadCondition('good');
-        break;
-    }
+    simResult.socSource = 'simulated_fallback_data';
+    setPlannedResult(simResult);
+    setComputedRoutes([]);
+    setDiscoveredChargers([]);
+    setChargerProvider('None (Offline Demo Preset)');
+    setIsSimulatedFallbackRun(true);
+    storage.setSimulatedTripPreview(simResult);
+    storage.setActiveTrip(simResult);
+    setHasPlannedJourney(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
     <AppLayout>
       <div className="space-y-6 max-w-7xl mx-auto py-2">
-        {/* ========================================================================= */}
-        {/* STEP 1: INITIAL SCREEN — TRIP PLANNING INPUT (When hasPlannedJourney === false) */}
-        {/* ========================================================================= */}
         {!hasPlannedJourney ? (
-          <div className="space-y-6 animate-in fade-in duration-300">
-            {/* TOP GLOBAL NOTIFICATIONS & ALERTS BANNER (Requirement 2) */}
-            <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shadow-xs">
-              <div className="flex items-center gap-2.5 text-emerald-950 font-semibold">
-                <span className="p-1.5 rounded-xl bg-emerald-600 text-white shrink-0">
+          <div className="space-y-6">
+            {/* TOP VEHICLE & GPS TELEMETRY BANNER */}
+            <div className="bg-[#111D33] border border-[#233653] rounded-2xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-3 text-[#F8FAFC]">
+                <span className="p-2 rounded-xl bg-[#2563EB]/20 border border-[#3B82F6]/30 text-[#3B82F6] shrink-0">
                   <Zap className="w-4 h-4" />
                 </span>
-                <span>
-                  Telemetry Active: <strong>{vehicleModel}</strong> ({batteryCapacity} kWh) • Battery: <strong>{batterySoc}%</strong> • Corridor: <strong>{origin} → {destination}</strong> • Safety Reserve: <strong>18%</strong>
-                </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {activeVehicle ? (
+                    <span>
+                      Saved EV: <strong className="text-[#F8FAFC]">{activeVehicle.brand} {activeVehicle.model}</strong>{' '}
+                      <span className="text-[#94A3B8] font-mono">({activeVehicle.batteryCapacity} kWh)</span>
+                    </span>
+                  ) : (
+                    <span className="text-amber-300 font-semibold">
+                      No saved EV in your garage yet — using manual spec inputs below
+                    </span>
+                  )}
+                  <span className="text-[#475569]">•</span>
+                  <span className="text-[#94A3B8]">
+                    User-Entered SOC: <strong className="text-[#22D3EE] font-mono">{batterySoc}%</strong>
+                  </span>
+                  <span className="text-[#475569]">•</span>
+                  <span className="text-[#94A3B8]">
+                    Safety Reserve: <strong className="text-emerald-400 font-mono">{safetyReserve}%</strong>
+                  </span>
+                  <span className="text-[#475569]">•</span>
+                  <span className="text-[#94A3B8]">
+                    GPS:{' '}
+                    {reading ? (
+                      <strong className="text-emerald-400 font-mono">
+                        {reading.lat.toFixed(4)}, {reading.lng.toFixed(4)}
+                      </strong>
+                    ) : (
+                      <strong className="text-[#F8FAFC]">{gpsStatus}</strong>
+                    )}
+                  </span>
+                </div>
               </div>
-              <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 font-extrabold text-[11px] border border-emerald-300 shrink-0">
-                ✓ All EV Systems Nominal
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                {!activeVehicle && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => navigate('/garage')}
+                    leftIcon={<Plus className="w-3.5 h-3.5" />}
+                  >
+                    Add My EV
+                  </Button>
+                )}
+                <DataSourceBadge category="live_provider_data" provider="Google Maps + Open-Meteo" compact />
+              </div>
             </div>
 
-            {/* QUICK ACTIONS BAR (Requirement 2) */}
+            {/* QUICK ACTIONS BAR */}
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
-              <button
-                type="button"
-                onClick={() => navigate('/plan-trip')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <MapPin className="w-5 h-5 text-emerald-600 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Plan Trip</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/chargers')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <Zap className="w-5 h-5 text-blue-600 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Find Charger</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/live-journey')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <Navigation className="w-5 h-5 text-emerald-700 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Navigation</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/charging-session')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <Battery className="w-5 h-5 text-amber-500 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Session</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/history')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <History className="w-5 h-5 text-slate-600 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Trip History</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => navigate('/analytics')}
-                className="p-3 bg-white hover:bg-emerald-50/80 rounded-2xl border border-slate-200 hover:border-emerald-300 text-center transition-all shadow-xs group cursor-pointer"
-              >
-                <BarChart3 className="w-5 h-5 text-purple-600 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-slate-800 block">Analytics</span>
-              </button>
+              {[
+                { path: '/plan-trip', label: 'Plan Trip', icon: <MapPin className="w-5 h-5 text-[#3B82F6]" /> },
+                { path: '/chargers', label: 'Find Chargers', icon: <Zap className="w-5 h-5 text-[#22D3EE]" /> },
+                { path: '/live-journey', label: 'Live GPS Nav', icon: <Navigation className="w-5 h-5 text-emerald-400" /> },
+                { path: '/charging-session', label: 'Charge Session', icon: <Battery className="w-5 h-5 text-amber-400" /> },
+                { path: '/history', label: 'Trip History', icon: <History className="w-5 h-5 text-[#94A3B8]" /> },
+                { path: '/analytics', label: 'Analytics', icon: <BarChart3 className="w-5 h-5 text-indigo-400" /> },
+              ].map((item) => (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => navigate(item.path)}
+                  className="p-3 bg-[#111D33] hover:bg-[#172642] rounded-2xl border border-[#233653] hover:border-[#3B82F6]/60 text-center transition-all group cursor-pointer"
+                >
+                  <div className="mx-auto mb-1.5 flex justify-center group-hover:scale-110 transition-transform">
+                    {item.icon}
+                  </div>
+                  <span className="text-xs font-bold text-[#F8FAFC] block">{item.label}</span>
+                </button>
+              ))}
               <button
                 type="button"
                 onClick={() => navigate('/assistance')}
-                className="p-3 bg-rose-50 hover:bg-rose-100 rounded-2xl border border-rose-200 text-center transition-all shadow-xs group cursor-pointer"
+                className="p-3 bg-red-500/10 hover:bg-red-500/20 rounded-2xl border border-red-500/30 text-center transition-all group cursor-pointer"
               >
-                <LifeBuoy className="w-5 h-5 text-rose-600 mx-auto mb-1 group-hover:scale-110 transition-transform" />
-                <span className="text-xs font-bold text-rose-700 block">SOS Help</span>
+                <LifeBuoy className="w-5 h-5 text-red-400 mx-auto mb-1.5 group-hover:scale-110 transition-transform" />
+                <span className="text-xs font-bold text-red-300 block">SOS Help</span>
               </button>
             </div>
 
             {/* HERO HEADER */}
-            <div className="text-center max-w-3xl mx-auto space-y-3 pt-2">
-              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-                <Sparkles className="w-3.5 h-3.5 text-emerald-600" />
-                <span>ZepGO Dynamic EV Range & Charging Intelligence</span>
+            <div className="text-center max-w-3xl mx-auto space-y-3 pt-1">
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#111D33] border border-[#233653] text-[#22D3EE] text-xs font-semibold">
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Real-World GPS, Google Routes & Open-Meteo EV Intelligence</span>
               </div>
-
-              <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">
-                Plan Your EV Journey
+              <h1 className="text-3xl sm:text-4xl font-extrabold text-[#F8FAFC] tracking-tight">
+                Plan Your Real EV Journey
               </h1>
-
-              <p className="text-sm sm:text-base text-slate-600 leading-relaxed max-w-2xl mx-auto">
-                Real-time dynamic calculation: Battery Energy $\to$ Realistic Consumption $\to$ Dynamic Safety Reserve $\to$ Charging Decision.
+              <p className="text-sm sm:text-base text-[#94A3B8] leading-relaxed max-w-2xl mx-auto">
+                Uses live browser GPS, Google Maps road networks, real elevation & weather, and your {safetyReserve}% safety reserve.
               </p>
             </div>
 
-            {/* REALISTIC DEMO SCENARIO PRESETS */}
-            <div className="max-w-3xl mx-auto p-4 bg-white rounded-2xl border border-slate-200 shadow-xs space-y-2.5">
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 block">
-                  ⚡ Realistic Demo Scenarios (Click to test dynamic range logic)
-                </span>
-                <span className="text-[10px] text-emerald-700 font-mono font-bold">40.5 kWh / ~6 km/kWh</span>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={() => loadScenario(1)}
-                  className="p-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-left font-bold transition-all cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[10px] text-emerald-700 font-extrabold">SCENARIO 1</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  </div>
-                  <span className="block text-xs font-extrabold">High Battery</span>
-                  <span className="block text-[10px] text-slate-600 font-medium">90% SOC • 100 km</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => loadScenario(2)}
-                  className="p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-left font-bold transition-all cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[10px] text-amber-700 font-extrabold">SCENARIO 2</span>
-                    <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                  </div>
-                  <span className="block text-xs font-extrabold">Medium Battery</span>
-                  <span className="block text-[10px] text-slate-600 font-medium">55% SOC • 180 km</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => loadScenario(3)}
-                  className="p-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-900 text-left font-bold transition-all cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[10px] text-rose-700 font-extrabold">SCENARIO 3</span>
-                    <span className="w-2 h-2 rounded-full bg-rose-500"></span>
-                  </div>
-                  <span className="block text-xs font-extrabold">Low Battery</span>
-                  <span className="block text-[10px] text-slate-600 font-medium">25% SOC • 150 km</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => loadScenario(4)}
-                  className="p-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-900 text-left font-bold transition-all cursor-pointer"
-                >
-                  <div className="flex items-center justify-between mb-0.5">
-                    <span className="text-[10px] text-emerald-700 font-extrabold">SCENARIO 4</span>
-                    <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  </div>
-                  <span className="block text-xs font-extrabold">Short Trip</span>
-                  <span className="block text-[10px] text-slate-600 font-medium">30% SOC • 25 km</span>
-                </button>
-              </div>
-            </div>
-
-            {/* MAIN TRIP PLANNER INPUT FORM */}
-            <Card variant="solid" className="max-w-3xl mx-auto p-6 sm:p-8 bg-white border-slate-200 shadow-sm space-y-6 rounded-2xl">
-              <form onSubmit={handlePlanJourney} className="space-y-6">
-                
-                {/* 1. CURRENT LOCATION */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="origin-input" className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <MapPin className="w-4 h-4 text-emerald-600" />
-                      <span>1. Current Location</span>
-                    </label>
-                    <button
-                      type="button"
-                      onClick={handleUseCurrentLocation}
-                      className="text-xs font-bold text-emerald-700 hover:text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-2.5 py-1 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
-                    >
-                      <Navigation className="w-3 h-3" />
-                      <span>Use Current Location</span>
-                    </button>
-                  </div>
-
-                  <div className="relative">
-                    <input
-                      id="origin-input"
-                      type="text"
-                      value={origin}
-                      onChange={(e) => setOrigin(e.target.value)}
-                      placeholder="Enter current location (e.g. Chennai)"
-                      className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:bg-white transition-all shadow-xs"
-                      required
-                    />
-                    <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  </div>
+            {(gpsError || isLowAccuracy) && (
+              <div
+                role="status"
+                className="max-w-4xl mx-auto p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-start gap-2.5"
+              >
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <strong className="block">
+                    {gpsError ? `Location Access Issue (${gpsStatus})` : 'Low GPS Accuracy'}
+                  </strong>
+                  <span>
+                    {gpsError ||
+                      `GPS accuracy is ±${reading?.accuracyMeters}m. You can still type an address or click "Pick on Map".`}
+                  </span>
                 </div>
+              </div>
+            )}
 
-                {/* 2. DESTINATION & DISTANCE */}
-                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
-                  <div className="sm:col-span-8 space-y-2">
-                    <label htmlFor="destination-input" className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <Navigation className="w-4 h-4 text-blue-600" />
-                      <span>2. Destination</span>
-                    </label>
-
-                    <div className="relative">
-                      <input
-                        id="destination-input"
-                        type="text"
-                        value={destination}
-                        onChange={(e) => setDestination(e.target.value)}
-                        placeholder="Where are you going? (e.g. Coimbatore)"
-                        className="w-full pl-10 pr-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:bg-white transition-all shadow-xs"
-                        required
-                      />
-                      <Navigation className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+            {/* MAIN TRIP FORM + INTERACTIVE MAP */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start max-w-6xl mx-auto">
+              <Card variant="solid" className="lg:col-span-7 p-6 space-y-5">
+                <form onSubmit={(e) => void handlePlanJourney(e)} className="space-y-5">
+                  {errorMsg && (
+                    <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs font-semibold text-red-200">
+                      {errorMsg}
                     </div>
-                  </div>
+                  )}
 
-                  <div className="sm:col-span-4 space-y-2">
-                    <label htmlFor="distance-input" className="text-xs font-bold text-slate-700 uppercase tracking-wider block">
-                      Distance (km)
-                    </label>
+                  <LocationInput
+                    label="1. Starting Point (GPS, Search, or Map Pin)"
+                    isOrigin
+                    value={origin}
+                    onChange={(e) => {
+                      setOrigin(e.target.value);
+                      setOriginPoint(null);
+                    }}
+                    onSelectLocation={(pt) => {
+                      setOriginPoint(pt);
+                      setSocIsSimulatedPreset(false);
+                    }}
+                    onUseGps={() => void handleUseCurrentLocation()}
+                    gpsLoading={gpsLoading}
+                    onPickOnMap={() => setPickTarget(pickTarget === 'origin' ? null : 'origin')}
+                    activePoint={originPoint}
+                    biasCenter={reading ? { lat: reading.lat, lng: reading.lng } : null}
+                    placeholder="Search city/address, enter lat,lng, or click Use My GPS"
+                    required
+                  />
+
+                  <LocationInput
+                    label="2. Destination (Search or Map Pin)"
+                    isOrigin={false}
+                    value={destination}
+                    onChange={(e) => {
+                      setDestination(e.target.value);
+                      setDestinationPoint(null);
+                    }}
+                    onSelectLocation={(pt) => setDestinationPoint(pt)}
+                    onPickOnMap={() => setPickTarget(pickTarget === 'destination' ? null : 'destination')}
+                    activePoint={destinationPoint}
+                    biasCenter={originPoint ? { lat: originPoint.lat, lng: originPoint.lng } : null}
+                    placeholder="Search destination city, highway plaza, or address"
+                    required
+                  />
+
+                  <LocationInput
+                    label="3. Optional Waypoint Stop"
+                    isOrigin={false}
+                    value={viaStop}
+                    onChange={(e) => {
+                      setViaStop(e.target.value);
+                      setStopPoint(null);
+                    }}
+                    onSelectLocation={(pt) => setStopPoint(pt)}
+                    activePoint={stopPoint}
+                    biasCenter={originPoint ? { lat: originPoint.lat, lng: originPoint.lng } : null}
+                    placeholder="Optional intermediate town or stop"
+                  />
+
+                  {/* BATTERY SOC (USER-ENTERED) */}
+                  <div className="space-y-2.5 p-4 bg-[#0D1528] rounded-xl border border-[#233653]">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label htmlFor="home-soc-slider" className="text-xs font-bold text-[#94A3B8] uppercase tracking-wider flex items-center gap-1.5">
+                        <Battery className="w-4 h-4 text-[#22D3EE]" />
+                        <span>4. Current Battery SOC</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <DataSourceBadge
+                          category={socIsSimulatedPreset ? 'simulated_fallback_data' : 'user_entered_data'}
+                          provider={socIsSimulatedPreset ? 'Preset Demo' : 'Manual Input'}
+                          compact
+                        />
+                        <span className="text-sm font-black text-[#22D3EE] font-mono bg-[#111D33] px-2.5 py-0.5 rounded-lg border border-[#233653]">
+                          {batterySoc}% ({dynamicResult.batteryEnergyKwh} kWh)
+                        </span>
+                      </div>
+                    </div>
+
                     <input
-                      id="distance-input"
-                      type="number"
-                      min="5"
-                      max="1000"
-                      value={destinationDistanceKm}
-                      onChange={(e) => setDestinationDistanceKm(Number(e.target.value))}
-                      className="w-full py-3 px-3 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black text-slate-900 outline-none focus:border-emerald-500 focus:bg-white transition-all"
-                      required
-                    />
-                  </div>
-                </div>
-
-                {/* 3. BATTERY PERCENTAGE */}
-                <div className="space-y-3 p-4 bg-slate-50 rounded-xl border border-slate-200">
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="battery-slider" className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                      <Battery className="w-4 h-4 text-emerald-600" />
-                      <span>3. Current Battery Level</span>
-                    </label>
-                    <span className="text-sm font-black text-emerald-700 font-mono bg-white px-3 py-1 rounded-lg border border-slate-200 shadow-xs">
-                      {batterySoc}% SOC ({dynamicResult.batteryEnergyKwh} kWh)
-                    </span>
-                  </div>
-
-                  <div className="space-y-2 pt-1">
-                    <input
-                      id="battery-slider"
+                      id="home-soc-slider"
                       type="range"
                       min="5"
                       max="100"
                       step="1"
                       value={batterySoc}
-                      onChange={(e) => setBatterySoc(Number(e.target.value))}
-                      className="w-full accent-emerald-600 cursor-pointer h-2 bg-slate-200 rounded-lg"
+                      onChange={(e) => {
+                        setBatterySoc(Number(e.target.value));
+                        setSocIsSimulatedPreset(false);
+                      }}
+                      className="w-full accent-[#3B82F6] cursor-pointer h-2 bg-[#172642] rounded-lg"
                     />
-                    <div className="flex justify-between text-[10px] text-slate-500 font-semibold">
-                      <span>0% (Empty)</span>
-                      <span>50%</span>
-                      <span>100% (Full Charge)</span>
-                    </div>
+                    <p className="text-[11px] text-[#64748B]">
+                      No direct OBD/BMS hardware link is attached; enter your dashboard SOC manually.
+                    </p>
                   </div>
-                </div>
 
-                {/* 4. VEHICLE DETAILS */}
-                <div className="space-y-3">
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <Car className="w-4 h-4 text-emerald-600" />
-                    <span>4. Vehicle Details & Efficiency</span>
-                  </label>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  {/* VEHICLE CALCULATION SPECS */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
                     <div className="space-y-1">
-                      <label htmlFor="vehicle-model-select" className="text-[11px] font-semibold text-slate-500 block">Vehicle Model</label>
+                      <label htmlFor="home-veh-select" className="text-[11px] font-semibold text-[#94A3B8] flex items-center gap-1">
+                        <Car className="w-3.5 h-3.5 text-[#3B82F6]" />
+                        <span>Vehicle Preset / Profile</span>
+                      </label>
                       <select
-                        id="vehicle-model-select"
+                        id="home-veh-select"
                         value={vehicleModel}
                         onChange={(e) => {
                           const val = e.target.value;
                           setVehicleModel(val);
-                          if (val === 'Tata Nexon EV') {
-                            setBatteryCapacity(40.5);
-                            setBaseEfficiency(155);
-                          } else if (val === 'MG ZS EV') {
-                            setBatteryCapacity(50.3);
-                            setBaseEfficiency(160);
-                          } else if (val === 'Mahindra XUV400') {
-                            setBatteryCapacity(39.4);
-                            setBaseEfficiency(152);
-                          } else if (val === 'Hyundai Kona Electric') {
-                            setBatteryCapacity(39.2);
-                            setBaseEfficiency(147);
+                          const matched = EV_PRESET_TEMPLATES.find((p) => `${p.brand} ${p.model}` === val);
+                          if (matched) {
+                            setBatteryCapacity(matched.batteryCapacity);
+                            setBaseEfficiency(matched.efficiency);
+                            setConnectorType(matched.connectorType);
                           }
                         }}
-                        className="w-full bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                        className="w-full bg-[#0D1528] p-2.5 rounded-xl border border-[#233653] font-semibold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                       >
-                        <option value="Tata Nexon EV">Tata Nexon EV (40.5 kWh)</option>
-                        <option value="MG ZS EV">MG ZS EV (50.3 kWh)</option>
-                        <option value="Mahindra XUV400">Mahindra XUV400 (39.4 kWh)</option>
-                        <option value="Hyundai Kona Electric">Hyundai Kona Electric (39.2 kWh)</option>
-                        <option value="Custom EV">Custom EV</option>
+                        {activeVehicle && (
+                          <option value={`${activeVehicle.brand} ${activeVehicle.model}`.trim()}>
+                            Saved: {activeVehicle.brand} {activeVehicle.model} ({activeVehicle.batteryCapacity} kWh)
+                          </option>
+                        )}
+                        <option value="Custom EV Spec">Custom EV Spec</option>
+                        {EV_PRESET_TEMPLATES.map((p) => (
+                          <option key={`${p.brand}-${p.model}`} value={`${p.brand} ${p.model}`}>
+                            Preset: {p.brand} {p.model} ({p.batteryCapacity} kWh)
+                          </option>
+                        ))}
                       </select>
                     </div>
 
                     <div className="space-y-1">
-                      <label htmlFor="battery-capacity-val" className="text-[11px] font-semibold text-slate-500 block">Usable Battery (kWh)</label>
+                      <label htmlFor="home-cap-input" className="text-[11px] font-semibold text-[#94A3B8] block">
+                        Usable Pack (kWh)
+                      </label>
                       <input
-                        id="battery-capacity-val"
+                        id="home-cap-input"
                         type="number"
                         step="0.1"
+                        min="10"
+                        max="200"
                         value={batteryCapacity}
                         onChange={(e) => setBatteryCapacity(Number(e.target.value))}
-                        className="w-full bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs font-bold text-blue-700 outline-none focus:border-emerald-500 focus:bg-white"
-                        placeholder="40.5 kWh"
+                        className="w-full bg-[#0D1528] p-2.5 rounded-xl border border-[#233653] font-bold font-mono text-[#22D3EE] outline-none focus:border-[#3B82F6]"
                       />
                     </div>
 
                     <div className="space-y-1">
-                      <label htmlFor="connector-type-val" className="text-[11px] font-semibold text-slate-500 block">Charging Port</label>
+                      <label htmlFor="home-conn-select" className="text-[11px] font-semibold text-[#94A3B8] block">
+                        Connector Type
+                      </label>
                       <select
-                        id="connector-type-val"
+                        id="home-conn-select"
                         value={connectorType}
                         onChange={(e) => setConnectorType(e.target.value)}
-                        className="w-full bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-900 outline-none focus:border-emerald-500 focus:bg-white"
+                        className="w-full bg-[#0D1528] p-2.5 rounded-xl border border-[#233653] font-semibold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
                       >
                         <option value="CCS2">CCS2 Fast Charge</option>
                         <option value="Type 2">Type 2 AC</option>
@@ -503,425 +666,395 @@ export const HomePage: React.FC = () => {
                       </select>
                     </div>
                   </div>
-                </div>
 
-                {/* ENVIRONMENTAL PENALTIES & DYNAMIC RESERVE IMPACT */}
-                <div className="space-y-3">
-                  <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <Sliders className="w-4 h-4 text-amber-600" />
-                    <span>5. Environmental Impact & Dynamic Safety Reserve</span>
-                  </label>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs">
+                  {/* CONDITIONS */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#0D1528] rounded-xl border border-[#233653] text-xs">
                     <div className="space-y-1">
-                      <label htmlFor="traffic-select" className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                        <Flame className="w-3.5 h-3.5 text-amber-600" />
-                        <span>Traffic Level</span>
+                      <label className="text-[11px] font-bold text-[#94A3B8] flex items-center gap-1">
+                        <Flame className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Traffic Override</span>
                       </label>
                       <select
-                        id="traffic-select"
                         value={trafficCondition}
-                        onChange={(e) => setTrafficCondition(e.target.value as any)}
-                        className="w-full bg-white p-2 rounded-lg border border-slate-200 font-bold text-slate-800 text-xs"
+                        onChange={(e) => setTrafficCondition(e.target.value as TrafficCondition)}
+                        className="w-full bg-[#111D33] p-2 rounded-lg border border-[#233653] font-semibold text-[#F8FAFC]"
                       >
-                        <option value="normal">Normal Flow (0% penalty - 15% reserve)</option>
-                        <option value="moderate">Moderate Flow (+5% penalty - 15% reserve)</option>
-                        <option value="heavy">Heavy Traffic (+10% penalty — 18% reserve)</option>
-                        <option value="congested">Severe Congestion (+15% penalty — 20% reserve)</option>
+                        <option value="normal">Live Google Traffic Baseline</option>
+                        <option value="moderate">Moderate (+5%)</option>
+                        <option value="heavy">Heavy (+10%)</option>
+                        <option value="congested">Congested (+15%)</option>
                       </select>
                     </div>
 
                     <div className="space-y-1">
-                      <label htmlFor="weather-select" className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                        <CloudRain className="w-3.5 h-3.5 text-blue-600" />
-                        <span>Weather Condition</span>
+                      <label className="text-[11px] font-bold text-[#94A3B8] flex items-center gap-1">
+                        <CloudRain className="w-3.5 h-3.5 text-[#3B82F6]" />
+                        <span>Weather</span>
                       </label>
                       <select
-                        id="weather-select"
                         value={weatherCondition}
-                        onChange={(e) => setWeatherCondition(e.target.value as any)}
-                        className="w-full bg-white p-2 rounded-lg border border-slate-200 font-bold text-slate-800 text-xs"
+                        onChange={(e) => setWeatherCondition(e.target.value as WeatherCondition)}
+                        className="w-full bg-[#111D33] p-2 rounded-lg border border-[#233653] font-semibold text-[#F8FAFC]"
                       >
-                        <option value="clear">Clear Weather (0% penalty - 15% reserve)</option>
-                        <option value="rain">Heavy Rain (+8% penalty — 18% reserve)</option>
-                        <option value="extreme">Storm / Extreme (+15% penalty — 20% reserve)</option>
+                        <option value="clear">Auto-Sync Live Weather / Clear</option>
+                        <option value="rain">Rain (+8%)</option>
+                        <option value="extreme">Extreme (+15%)</option>
                       </select>
                     </div>
 
                     <div className="space-y-1">
-                      <label htmlFor="road-select" className="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-                        <Mountain className="w-3.5 h-3.5 text-emerald-600" />
-                        <span>Road Elevation</span>
+                      <label className="text-[11px] font-bold text-[#94A3B8] flex items-center gap-1">
+                        <Mountain className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>Surface</span>
                       </label>
                       <select
-                        id="road-select"
                         value={roadCondition}
-                        onChange={(e) => setRoadCondition(e.target.value as any)}
-                        className="w-full bg-white p-2 rounded-lg border border-slate-200 font-bold text-slate-800 text-xs"
+                        onChange={(e) => setRoadCondition(e.target.value as RoadCondition)}
+                        className="w-full bg-[#111D33] p-2 rounded-lg border border-[#233653] font-semibold text-[#F8FAFC]"
                       >
-                        <option value="good">Flat / Highway (0% penalty)</option>
-                        <option value="congested">Moderate Incline (+3% penalty)</option>
-                        <option value="poor">Hilly / Steep Elevation (+6% penalty — 20% reserve)</option>
+                        <option value="good">Paved Highway</option>
+                        <option value="congested">Slow Urban Road</option>
+                        <option value="poor">Rough / Steep (+6%)</option>
                       </select>
                     </div>
                   </div>
-                </div>
 
-                {/* 6. OPTIONAL STOP */}
-                <div className="space-y-2">
-                  <label htmlFor="via-stop-input" className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
-                    <Plus className="w-4 h-4 text-emerald-600" />
-                    <span>6. Add Stop (Optional)</span>
-                  </label>
-
-                  <div className="relative">
-                    <input
-                      id="via-stop-input"
-                      type="text"
-                      value={viaStop}
-                      onChange={(e) => setViaStop(e.target.value)}
-                      placeholder="Enter intermediate stop (e.g. Salem)"
-                      className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-900 placeholder:text-slate-400 outline-none focus:border-emerald-500 focus:bg-white transition-all"
-                    />
-                    <Plus className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
-                  </div>
-                </div>
-
-                {/* DYNAMIC CALCULATION LIVE PREVIEW BANNER */}
-                <div className={`p-4 rounded-xl border text-xs space-y-2 transition-all ${
-                  dynamicResult.isChargingRequired
-                    ? 'bg-amber-50/80 border-amber-200 text-amber-900'
-                    : 'bg-emerald-50/80 border-emerald-200 text-emerald-900'
-                }`}>
-                  <div className="flex items-center justify-between font-extrabold text-sm border-b border-slate-200/60 pb-2">
-                    <span className="flex items-center gap-2">
-                      {dynamicResult.isChargingRequired ? (
-                        <AlertTriangle className="w-4 h-4 text-amber-600" />
-                      ) : (
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                      )}
-                      <span>Live Range & Charging Assessment Preview</span>
-                    </span>
-                    <Badge variant={dynamicResult.isChargingRequired ? 'warning' : 'success'}>
-                      {dynamicResult.decisionTitle}
-                    </Badge>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 font-bold">
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Battery Energy</span>
-                      <span className="text-slate-900">{dynamicResult.batteryEnergyKwh} kWh</span>
+                  {liveWeatherSummary && (
+                    <div className="text-[11px] font-semibold text-emerald-200 bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 rounded-xl flex items-center justify-between">
+                      <span>{liveWeatherSummary}</span>
+                      <DataSourceBadge category="live_provider_data" provider="Open-Meteo" compact />
                     </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Predicted Range</span>
-                      <span className="text-blue-700">{dynamicResult.realisticRangeKm} km</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Safety Reserve</span>
-                      <span className="text-amber-700">{dynamicResult.reservePercent}% ({dynamicResult.reservePercent === 15 ? 'Normal' : dynamicResult.reservePercent === 18 ? 'Heavy' : 'High-risk'})</span>
-                    </div>
-                    <div>
-                      <span className="text-[10px] text-slate-500 block uppercase">Safe Reachable</span>
-                      <span className="text-emerald-700">{dynamicResult.safeReachableRangeKm} km</span>
-                    </div>
-                  </div>
+                  )}
 
-                  <p className="text-[11px] italic pt-1 font-medium border-t border-slate-200/40">
-                    "{dynamicResult.decisionText}"
-                  </p>
-                </div>
-
-                {/* MAIN PROMINENT GREEN ACTION BUTTON */}
-                <div className="pt-2 text-center space-y-2">
-                  <button
+                  <Button
                     type="submit"
+                    variant="primary"
+                    fullWidth
+                    size="lg"
                     disabled={isAnalyzing}
-                    className="w-full py-4 px-8 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-base font-extrabold shadow-md cursor-pointer transition-all flex items-center justify-center gap-2 transform active:scale-98 disabled:opacity-75"
+                    leftIcon={isAnalyzing ? <RefreshCw className="w-5 h-5 animate-spin" /> : <Zap className="w-5 h-5 fill-white" />}
                   >
-                    {isAnalyzing ? (
-                      <>
-                        <RefreshCw className="w-5 h-5 animate-spin" />
-                        <span>Evaluating Realistic Energy & Charging Decision...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Zap className="w-5 h-5 fill-white" />
-                        <span>Plan My EV Journey</span>
-                      </>
-                    )}
-                  </button>
+                    {isAnalyzing ? 'Computing Real Road Route & Range...' : 'Calculate Real Route & EV Range'}
+                  </Button>
+                </form>
+              </Card>
 
-                  <p className="text-[11px] text-slate-500 font-medium">
-                    Calculated dynamically using Battery Energy $\to$ Consumption Penalties $\to$ Dynamic Reserve $\to$ Safe Range.
+              {/* RIGHT: INTERACTIVE GOOGLE MAP + SIMULATED DEMO PRESETS */}
+              <div className="lg:col-span-5 space-y-4">
+                <RouteMap
+                  origin={originPoint}
+                  destination={destinationPoint}
+                  gpsPosition={reading ? { lat: reading.lat, lng: reading.lng, accuracyMeters: reading.accuracyMeters } : null}
+                  routes={computedRoutes}
+                  chargers={discoveredChargers}
+                  onMapClick={(c) => void handleMapClick(c)}
+                  pickModeLabel={
+                    pickTarget === 'origin'
+                      ? 'Click map to set Starting Point'
+                      : pickTarget === 'destination'
+                        ? 'Click map to set Destination'
+                        : null
+                  }
+                  heightClassName="h-80"
+                />
+
+                <Card variant="solid" className="p-4 border-amber-500/30 bg-amber-500/5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-300">
+                      Offline Demo Scenarios (Simulated Only)
+                    </span>
+                    <DataSourceBadge category="simulated_fallback_data" provider="Isolated Test Matrix" compact />
+                  </div>
+                  <p className="text-[11px] text-[#94A3B8]">
+                    Strictly simulated fallback values to preview reserve thresholds without modifying your saved garage.
                   </p>
-                </div>
-
-              </form>
-            </Card>
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => runSimulatedScenario(1)}
+                      className="p-2.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-left font-bold cursor-pointer"
+                    >
+                      <span className="block text-emerald-300">90% SOC • 100 km</span>
+                      <span className="text-[10px] text-[#94A3B8] font-medium">Simulated No-Charge Test</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runSimulatedScenario(2)}
+                      className="p-2.5 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-left font-bold cursor-pointer"
+                    >
+                      <span className="block text-amber-300">55% SOC • 180 km</span>
+                      <span className="text-[10px] text-[#94A3B8] font-medium">Simulated Stop Required</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runSimulatedScenario(3)}
+                      className="p-2.5 rounded-xl bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-left font-bold cursor-pointer"
+                    >
+                      <span className="block text-red-300">25% SOC • 150 km</span>
+                      <span className="text-[10px] text-[#94A3B8] font-medium">Simulated Critical Reserve</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => runSimulatedScenario(4)}
+                      className="p-2.5 rounded-xl bg-[#0D1528] hover:bg-[#172642] border border-[#233653] text-left font-bold cursor-pointer"
+                    >
+                      <span className="block text-[#F8FAFC]">30% SOC • 25 km</span>
+                      <span className="text-[10px] text-[#94A3B8] font-medium">Simulated Short City Trip</span>
+                    </button>
+                  </div>
+                </Card>
+              </div>
+            </div>
           </div>
         ) : (
-          /* ========================================================================= */
-          /* STEP 2-5: AFTER SUBMITTING — JOURNEY ANALYSIS & DYNAMIC CHARGING RESULT */
-          /* ========================================================================= */
-          <div className="space-y-6 animate-in fade-in duration-300">
-            {/* TOP BAR: ACTIVE JOURNEY SUMMARY & RESET BUTTON */}
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-white border border-slate-200 shadow-sm">
+          /* PLANNED JOURNEY RESULTS VIEW */
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-2xl bg-[#111D33] border border-[#233653]">
               <div className="flex items-center gap-3">
-                <div className="p-2.5 bg-emerald-100 rounded-xl border border-emerald-200 text-emerald-700">
+                <div className="p-2.5 bg-[#2563EB]/20 rounded-xl border border-[#3B82F6]/30 text-[#3B82F6]">
                   <Navigation className="w-5 h-5" />
                 </div>
                 <div>
-                  <div className="flex items-center gap-2">
-                    <Badge variant={dynamicResult.isChargingRequired ? 'warning' : 'success'}>
-                      {dynamicResult.decisionTitle}
+                  <div className="flex flex-wrap items-center gap-2 mb-0.5">
+                    <Badge variant={plannedResult?.decision === 'NO_CHARGING_REQUIRED' ? 'success' : 'warning'}>
+                      {plannedResult?.decisionTitle || dynamicResult.decisionTitle}
                     </Badge>
-                    <span className="text-xs font-mono text-slate-400">/{origin || 'Chennai'} → {destination || 'Coimbatore'} ({destinationDistanceKm} km)</span>
+                    <DataSourceBadge
+                      category={isSimulatedFallbackRun ? 'simulated_fallback_data' : 'live_provider_data'}
+                      provider={isSimulatedFallbackRun ? 'Offline Simulation' : plannedResult?.route.routeProvider || 'Google Routes API'}
+                      compact
+                    />
+                    <DataSourceBadge category="ai_predicted_data" provider="ZepGO Range Engine" compact />
                   </div>
-                  <h2 className="text-lg font-black text-slate-900">
-                    {origin || 'Chennai Central'} → {destination || 'Coimbatore Junction'}
+                  <h2 className="text-lg font-extrabold text-[#F8FAFC]">
+                    {plannedResult?.route.origin || origin} → {plannedResult?.route.destination || destination}
                   </h2>
-                  <p className="text-xs text-slate-500 font-medium">
-                    {vehicleModel} ({batteryCapacity} kWh) • Starting SOC: {batterySoc}% ({dynamicResult.batteryEnergyKwh} kWh)
+                  <p className="text-xs text-[#94A3B8] font-medium">
+                    {vehicleModel} ({batteryCapacity} kWh) • {isSimulatedFallbackRun ? 'Simulated Starting SOC' : 'User-Entered Starting SOC'}: {batterySoc}% •{' '}
+                    Road Distance: {plannedResult?.route.distanceKm ?? activeDistanceKm} km ({plannedResult?.route.travelTimeText})
                   </p>
                 </div>
               </div>
 
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setHasPlannedJourney(false)}
-                leftIcon={<Sliders className="w-4 h-4" />}
-              >
-                Modify Trip Inputs
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => navigate('/live-journey')}
+                  leftIcon={<Navigation className="w-4 h-4" />}
+                >
+                  Start Live GPS Navigation
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setHasPlannedJourney(false)}
+                  leftIcon={<Sliders className="w-4 h-4" />}
+                >
+                  Edit Trip
+                </Button>
+              </div>
             </div>
 
-            {/* REALISTIC UI RESULT: JOURNEY ANALYSIS CARD */}
-            <Card variant="solid" className="p-6 bg-white border-slate-200 shadow-sm space-y-5 rounded-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 pb-3">
+            <Card variant="solid" className="p-6 space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#233653] pb-3">
                 <div className="flex items-center gap-2">
-                  <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
+                  <div className="p-2 bg-[#2563EB]/20 text-[#3B82F6] rounded-xl">
                     <Compass className="w-5 h-5" />
                   </div>
                   <div>
-                    <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block">DYNAMIC ENERGY & RANGE ANALYSIS</span>
-                    <h3 className="text-lg font-black text-slate-900">Journey Analysis</h3>
-                  </div>
-                </div>
-                <Badge variant={dynamicResult.isChargingRequired ? 'warning' : 'success'}>
-                  {dynamicResult.decisionTitle}
-                </Badge>
-              </div>
-
-              {/* 5 KEY CALCULATION METRICS GRID */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase tracking-wider">Current Battery</span>
-                  <div className="text-2xl font-black text-slate-900">{batterySoc}%</div>
-                  <span className="text-[10px] text-slate-500 font-mono font-bold">{dynamicResult.batteryEnergyKwh} kWh Available</span>
-                </div>
-
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase tracking-wider">Destination Distance</span>
-                  <div className="text-2xl font-black text-slate-900">{destinationDistanceKm} km</div>
-                  <span className="text-[10px] text-slate-500 font-semibold">Route Total</span>
-                </div>
-
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase tracking-wider">Predicted Realistic Range</span>
-                  <div className="text-2xl font-black text-blue-700">{dynamicResult.realisticRangeKm} km</div>
-                  <span className="text-[10px] text-slate-500 font-semibold">{dynamicResult.adjustedEfficiencyWhPerKm} Wh/km eff</span>
-                </div>
-
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase tracking-wider">Safety Reserve</span>
-                  <div className="text-2xl font-black text-amber-700">{dynamicResult.reservePercent}%</div>
-                  <span className="text-[10px] text-slate-500 font-semibold">Dynamic Buffer</span>
-                </div>
-
-                <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-1">
-                  <span className="text-[10px] text-slate-500 font-bold block uppercase tracking-wider">Safe Reachable Range</span>
-                  <div className="text-2xl font-black text-emerald-700">{dynamicResult.safeReachableRangeKm} km</div>
-                  <span className="text-[10px] text-slate-500 font-semibold">After {dynamicResult.reservePercent}% Reserve</span>
-                </div>
-              </div>
-
-              {/* DECISION BANNER & REASONING QUOTE */}
-              <div className={`p-4 rounded-xl border space-y-2.5 ${
-                !dynamicResult.isChargingRequired
-                  ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                  : dynamicResult.decisionStatus === 'CRITICAL_CHARGING_REQUIRED'
-                  ? 'bg-rose-50 border-rose-300 text-rose-900'
-                  : 'bg-amber-50 border-amber-300 text-amber-900'
-              }`}>
-                <div className="flex items-center gap-2 font-black text-base">
-                  {!dynamicResult.isChargingRequired ? (
-                    <>
-                      <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                      <span>🟢 NO CHARGING REQUIRED</span>
-                    </>
-                  ) : (
-                    <>
-                      <AlertTriangle className="w-5 h-5 text-amber-600" />
-                      <span>{dynamicResult.decisionTitle}</span>
-                    </>
-                  )}
-                </div>
-
-                <p className="text-xs sm:text-sm font-semibold leading-relaxed italic">
-                  "{dynamicResult.decisionText}"
-                </p>
-
-                <div className="text-[11px] font-semibold text-slate-700 pt-2 border-t border-slate-200/80 flex flex-wrap gap-x-4 gap-y-1">
-                  <span>• Safety Reserve Reason: {dynamicResult.reserveReason}</span>
-                  {dynamicResult.isChargingRequired && (
-                    <span className="text-rose-700 font-bold">
-                      • Shortfall: {dynamicResult.shortfallKm} km (~{dynamicResult.kwhNeeded} kWh top-up required)
+                    <span className="text-[10px] font-extrabold text-[#94A3B8] uppercase tracking-wider block">
+                      AI ENERGY & RANGE ASSESSMENT ({plannedResult?.reservePercent ?? safetyReserve}% RESERVE PROTECTED)
                     </span>
-                  )}
+                    <h3 className="text-lg font-extrabold text-[#F8FAFC]">Journey Analysis</h3>
+                  </div>
                 </div>
-              </div>
-            </Card>
-
-            {/* LIVE ROUTE MAP */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-              <div className="lg:col-span-12 flex flex-col">
-                <RouteMap />
-              </div>
-            </div>
-
-            {/* CHARGER RECOMMENDATIONS (RECOMMENDED CHARGER A & BACKUP CHARGER B) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                  <Zap className="w-5 h-5 text-emerald-600" />
-                  <span>Charger Intelligence & Recommendations</span>
-                </h3>
-                <span className="text-xs text-slate-500 font-medium">CCS2 Compatible • Real-time Status</span>
+                <Button size="sm" variant="outline" onClick={() => navigate('/route-result')}>
+                  Compare Alternative Routes ({computedRoutes.length || 1})
+                </Button>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {/* RECOMMENDED CHARGER A */}
-                <Card variant="solid" className="p-5 space-y-4 bg-white border-emerald-300 shadow-sm rounded-2xl">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-emerald-100 text-emerald-700 rounded-xl">
-                        <Zap className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-emerald-700 uppercase tracking-wider block">RECOMMENDED PRIMARY CHARGER</span>
-                        <h4 className="text-base font-bold text-slate-900">Tata Power 250kW Hypercharger (Charger A)</h4>
-                      </div>
-                    </div>
-                    <Badge variant="success">Low Risk</Badge>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Distance</span>
-                      <span className="font-extrabold text-slate-900">42 km away</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Ports</span>
-                      <span className="font-extrabold text-emerald-700">3 / 4 Free</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Est. Wait</span>
-                      <span className="font-extrabold text-emerald-700">10 min</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Compatibility</span>
-                      <span className="font-extrabold text-emerald-700">Compatible</span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-600 leading-relaxed font-medium">
-                    Fastest CCS2 hypercharger on route with attached Green Leaf Café & EV Lounge. Fully compatible with {vehicleModel}.
-                  </p>
-                </Card>
-
-                {/* BACKUP CHARGER B */}
-                <Card variant="solid" className="p-5 space-y-4 bg-white border-blue-300 shadow-sm rounded-2xl">
-                  <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-                    <div className="flex items-center gap-2">
-                      <div className="p-2 bg-blue-100 text-blue-700 rounded-xl">
-                        <ShieldAlert className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <span className="text-[10px] font-extrabold text-blue-700 uppercase tracking-wider block">FAILOVER BACKUP CHARGER</span>
-                        <h4 className="text-base font-bold text-slate-900">Zeon Charging 150kW Hub (Charger B)</h4>
-                      </div>
-                    </div>
-                    <Badge variant="info">Low Risk</Badge>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Distance</span>
-                      <span className="font-extrabold text-blue-700">51 km away</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Ports</span>
-                      <span className="font-extrabold text-slate-900">4 / 4 Free</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Est. Wait</span>
-                      <span className="font-extrabold text-emerald-700">0 min</span>
-                    </div>
-                    <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200">
-                      <span className="text-[10px] text-slate-500 font-semibold block uppercase">Reliability</span>
-                      <span className="font-extrabold text-emerald-700">99.4%</span>
-                    </div>
-                  </div>
-
-                  <p className="text-xs text-slate-600 leading-relaxed font-medium">
-                    Secondary failover option available if Charger A becomes occupied or suffers unexpected downtime.
-                  </p>
-                </Card>
-              </div>
-            </div>
-
-            {/* ADVANCED AI INTELLIGENCE SHORTCUTS */}
-            <Card variant="solid" className="p-5 bg-white border-slate-200 shadow-xs space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
-                <div>
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 block">
-                    NEW AI INTELLIGENCE MODULES
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
+                <div className="bg-[#0D1528] p-3.5 rounded-xl border border-[#233653] space-y-1">
+                  <span className="text-[10px] text-[#94A3B8] font-bold block uppercase">Starting Battery</span>
+                  <div className="text-2xl font-black text-[#F8FAFC] font-mono">{batterySoc}%</div>
+                  <span className="text-[10px] text-[#64748B] font-mono">
+                    {isSimulatedFallbackRun ? 'Simulated Preset' : 'User-Entered SOC'}
                   </span>
-                  <h3 className="text-sm font-black text-slate-900">
-                    Explore Deep Battery, Regen, Diagnostics, Hazard & Driving Insights
-                  </h3>
+                </div>
+
+                <div className="bg-[#0D1528] p-3.5 rounded-xl border border-[#233653] space-y-1">
+                  <span className="text-[10px] text-[#94A3B8] font-bold block uppercase">Road Distance</span>
+                  <div className="text-2xl font-black text-[#F8FAFC] font-mono">
+                    {plannedResult?.route.distanceKm ?? activeDistanceKm} km
+                  </div>
+                  <span className="text-[10px] text-[#64748B] font-semibold">
+                    {plannedResult?.route.travelTimeText || 'Estimated'}
+                  </span>
+                </div>
+
+                <div className="bg-[#0D1528] p-3.5 rounded-xl border border-[#233653] space-y-1">
+                  <span className="text-[10px] text-[#94A3B8] font-bold block uppercase">Predicted Arrival SOC</span>
+                  <div className="text-2xl font-black text-[#22D3EE] font-mono">{plannedResult?.arrivalSOC ?? '--'}%</div>
+                  <span className="text-[10px] text-[#64748B] font-semibold">
+                    {plannedResult?.adjustedEnergyRequiredKwh ?? '--'} kWh needed
+                  </span>
+                </div>
+
+                <div className="bg-[#0D1528] p-3.5 rounded-xl border border-[#233653] space-y-1">
+                  <span className="text-[10px] text-[#94A3B8] font-bold block uppercase">Safety Reserve</span>
+                  <div className="text-2xl font-black text-amber-400 font-mono">
+                    {plannedResult?.reservePercent ?? safetyReserve}%
+                  </div>
+                  <span className="text-[10px] text-[#64748B] font-semibold">Minimum Buffer</span>
+                </div>
+
+                <div className="bg-[#0D1528] p-3.5 rounded-xl border border-[#233653] space-y-1">
+                  <span className="text-[10px] text-[#94A3B8] font-bold block uppercase">Safe Reachable</span>
+                  <div className="text-2xl font-black text-emerald-400 font-mono">
+                    {plannedResult?.safeReachableRangeKm ?? dynamicResult.safeReachableRangeKm} km
+                  </div>
+                  <span className="text-[10px] text-[#64748B] font-semibold">After Reserve</span>
                 </div>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <button
-                  type="button"
-                  onClick={() => navigate('/energy-prediction')}
-                  className="p-3.5 rounded-xl bg-emerald-50/70 hover:bg-emerald-100 border border-emerald-200 text-left transition-all cursor-pointer"
-                >
-                  <span className="font-extrabold text-emerald-900 block">Regenerative Braking AI</span>
-                  <span className="text-[11px] text-emerald-700">Downhill & deceleration energy recovery + arrival SOC impact →</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/risk-analysis')}
-                  className="p-3.5 rounded-xl bg-amber-50/70 hover:bg-amber-100 border border-amber-200 text-left transition-all cursor-pointer"
-                >
-                  <span className="font-extrabold text-amber-900 block">Maintenance & Weather Hazards</span>
-                  <span className="text-[11px] text-amber-800">Isolation Forest diagnostics, rainfall & flood-zone alerts →</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigate('/analytics')}
-                  className="p-3.5 rounded-xl bg-blue-50/70 hover:bg-blue-100 border border-blue-200 text-left transition-all cursor-pointer"
-                >
-                  <span className="font-extrabold text-blue-900 block">Battery SOH & Driving Behaviour</span>
-                  <span className="text-[11px] text-blue-700">5-year degradation forecast & personalized efficiency score →</span>
-                </button>
+
+              <div
+                className={`p-4 rounded-xl border space-y-2 ${
+                  plannedResult?.decision === 'NO_CHARGING_REQUIRED'
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200'
+                    : plannedResult?.decision === 'UNSAFE_ACTION_REQUIRED'
+                      ? 'bg-red-500/10 border-red-500/30 text-red-200'
+                      : 'bg-amber-500/10 border-amber-500/30 text-amber-200'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-extrabold text-base">
+                  {plannedResult?.decision === 'NO_CHARGING_REQUIRED' ? (
+                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 text-amber-400" />
+                  )}
+                  <span>{plannedResult?.decisionTitle}</span>
+                </div>
+                <p className="text-xs sm:text-sm font-medium leading-relaxed">
+                  {plannedResult?.decisionText}
+                </p>
               </div>
             </Card>
 
-            {/* 11 CORE FEATURE CARDS */}
+            {!isSimulatedFallbackRun ? (
+              <RouteMap
+                origin={originPoint}
+                destination={destinationPoint}
+                gpsPosition={reading ? { lat: reading.lat, lng: reading.lng, accuracyMeters: reading.accuracyMeters } : null}
+                routes={computedRoutes}
+                chargers={discoveredChargers}
+                primaryChargerId={discoveredChargers[0]?.id}
+                backupChargerId={discoveredChargers[1]?.id}
+                distanceKm={plannedResult?.route.distanceKm}
+                travelTimeText={plannedResult?.route.travelTimeText}
+                hasTrafficData={plannedResult?.route.hasTrafficData}
+                routeProvider={plannedResult?.route.routeProvider}
+              />
+            ) : (
+              <Card variant="solid" className="p-5 bg-amber-500/10 border-amber-500/30 text-xs text-amber-200">
+                <strong>Offline Simulated Demo Mode:</strong> Map routing and live charger queries were skipped because this scenario uses preset simulated distance & battery inputs. Enter real Origin & Destination above to render live Google Maps geometry and EV stations.
+              </Card>
+            )}
+
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-extrabold text-[#F8FAFC] flex items-center gap-2">
+                  <Zap className="w-5 h-5 text-[#22D3EE]" />
+                  <span>Corridor EV Charging Stations ({discoveredChargers.length})</span>
+                </h3>
+                <div className="flex items-center gap-2">
+                  <DataSourceBadge category="live_provider_data" provider={chargerProvider || 'Places API'} compact />
+                  <Button size="sm" variant="outline" onClick={() => navigate('/chargers')}>
+                    Explore All Stations
+                  </Button>
+                </div>
+              </div>
+
+              {discoveredChargers.length === 0 ? (
+                <Card variant="solid" className="p-5 text-xs text-[#94A3B8] flex items-center justify-between gap-3">
+                  <span>
+                    {isSimulatedFallbackRun
+                      ? 'Offline demo presets do not display simulated charger stalls. Run a real route or visit Find Chargers to query live stations.'
+                      : 'No EV charging stations were returned near the midpoint of this corridor by the provider.'}
+                  </span>
+                  <Button size="sm" variant="secondary" onClick={() => navigate('/chargers')}>
+                    Search Chargers
+                  </Button>
+                </Card>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {discoveredChargers.slice(0, 4).map((ch, idx) => (
+                    <Card key={ch.id} variant="solid" className="p-5 space-y-3">
+                      <div className="flex items-start justify-between gap-2 border-b border-[#233653] pb-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className={`p-2 rounded-xl ${idx === 0 ? 'bg-emerald-500/15 text-emerald-400' : 'bg-[#2563EB]/20 text-[#3B82F6]'}`}>
+                            {idx === 0 ? <Zap className="w-4 h-4" /> : <ShieldAlert className="w-4 h-4" />}
+                          </div>
+                          <div>
+                            <span className="text-[10px] font-extrabold uppercase tracking-wider text-[#64748B] block">
+                              {idx === 0 ? 'NEAREST CORRIDOR OPTION' : idx === 1 ? 'BACKUP OPTION' : 'ALTERNATIVE STATION'}
+                            </span>
+                            <h4 className="text-sm font-bold text-[#F8FAFC]">{ch.name}</h4>
+                            <p className="text-[11px] text-[#94A3B8]">{ch.locationName}</p>
+                          </div>
+                        </div>
+                        <Badge variant={ch.isAvailabilityVerified && ch.availability === 'Available' ? 'success' : 'neutral'}>
+                          {ch.isAvailabilityVerified ? `${ch.freePorts}/${ch.ports} Free` : 'Availability Unknown'}
+                        </Badge>
+                      </div>
+
+                      <div className="grid grid-cols-3 gap-2 text-xs">
+                        <div className="bg-[#0D1528] p-2 rounded-xl border border-[#233653]">
+                          <span className="text-[10px] text-[#64748B] font-semibold block uppercase">Detour</span>
+                          <span className="font-bold text-[#F8FAFC] font-mono">
+                            {ch.detourKm !== null && ch.detourKm !== undefined ? `${ch.detourKm} km` : `${ch.distanceKm} km`}
+                          </span>
+                        </div>
+                        <div className="bg-[#0D1528] p-2 rounded-xl border border-[#233653]">
+                          <span className="text-[10px] text-[#64748B] font-semibold block uppercase">Power</span>
+                          <span className="font-bold text-[#22D3EE] font-mono">
+                            {ch.chargingSpeed ? `${ch.chargingSpeed} kW` : 'Unknown'}
+                          </span>
+                        </div>
+                        <div className="bg-[#0D1528] p-2 rounded-xl border border-[#233653]">
+                          <span className="text-[10px] text-[#64748B] font-semibold block uppercase">Connectors</span>
+                          <span className="font-bold text-[#F8FAFC] truncate block">{ch.connector}</span>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between text-[11px] text-[#94A3B8] pt-1">
+                        <span>Provider: {ch.provider}</span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/chargers/${encodeURIComponent(ch.id)}`)}
+                            className="font-bold text-[#22D3EE] hover:underline cursor-pointer"
+                          >
+                            Details
+                          </button>
+                          {ch.googleMapsUri && (
+                            <a
+                              href={ch.googleMapsUri}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-bold text-[#3B82F6] hover:underline"
+                            >
+                              Maps <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+
             <FeatureCard />
           </div>
         )}

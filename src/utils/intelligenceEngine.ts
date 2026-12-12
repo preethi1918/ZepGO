@@ -74,7 +74,10 @@ export class IntelligenceEngine {
    */
   public static predictChargerAvailabilityAtArrival(
     charger: Charger
-  ): { status: string; confidence: number; riskLevel: 'Low' | 'Medium' | 'High' } {
+  ): { status: string; confidence: number; riskLevel: 'Low' | 'Medium' | 'High' | 'Unknown' } {
+    if (!charger.isAvailabilityVerified || charger.freePorts === null) {
+      return { status: 'Availability Unknown', confidence: 0, riskLevel: 'Unknown' };
+    }
     if (charger.freePorts >= 2 && charger.queueLevel === 'Low') {
       return { status: 'Likely Available', confidence: 0.94, riskLevel: 'Low' };
     } else if (charger.freePorts === 1) {
@@ -82,45 +85,5 @@ export class IntelligenceEngine {
     } else {
       return { status: 'High Occupancy Predicted', confidence: 0.88, riskLevel: 'High' };
     }
-  }
-
-  /**
-   * Emergency Safe Stop Recommendation Engine
-   */
-  public static findSafeStoppingPoints() {
-    return [
-      {
-        id: 'stop-1',
-        name: 'NH-44 Highway Emergency Bay #14',
-        distanceMeters: 500,
-        type: 'Safe Stopping Location',
-        isSafeArea: true,
-        address: 'KM 142, NH-44 Express Corridor'
-      },
-      {
-        id: 'mechanic-1',
-        name: 'Salem QuickFix EV & Tyre Service',
-        distanceKm: 1.4,
-        type: 'Mechanic',
-        phone: '+91 98765 43210',
-        address: 'Service Road, Near Toll Plaza'
-      },
-      {
-        id: 'charger-1',
-        name: 'Tata Power 250kW Hypercharger',
-        distanceKm: 2.1,
-        type: 'Fast Charger',
-        connector: 'CCS2',
-        address: 'Highway Plaza Rest Hub'
-      },
-      {
-        id: 'emergency-1',
-        name: 'ZepGO Roadside Assistance & Tow Support',
-        distanceKm: 3.2,
-        type: 'Emergency Support',
-        phone: '1800-ZEPGO-HELP',
-        etaMinutes: 12
-      }
-    ];
   }
 }

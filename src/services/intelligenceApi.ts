@@ -197,6 +197,8 @@ export interface MaintenanceDiagnoseResponse {
 export interface HazardAnalyzeRequest {
   origin: string;
   destination: string;
+  origin_lat?: number;
+  origin_lng?: number;
   temperature_c?: number;
   rainfall_mm_hr?: number;
   rain_duration_hours?: number;
@@ -271,6 +273,7 @@ export interface HazardAnalyzeResponse {
   } | null;
   data_sources: {
     weather_source: string;
+    weather_timestamp?: string | null;
     is_live_weather: boolean;
     is_live_google_maps: boolean;
     live_api_status: Record<string, string>;

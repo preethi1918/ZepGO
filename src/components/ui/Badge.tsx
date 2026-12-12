@@ -15,10 +15,11 @@ export const Badge: React.FC<BadgeProps> = ({
   ...props
 }) => {
   const variants: Record<BadgeVariant, string> = {
-    success: 'bg-emerald-50 text-emerald-700 border-emerald-200 font-bold',
-    info: 'bg-blue-50 text-blue-700 border-blue-200 font-bold',
-    warning: 'bg-amber-50 text-amber-700 border-amber-200 font-bold',
-    neutral: 'bg-slate-100 text-slate-700 border-slate-200 font-semibold'
+    success: 'bg-[#22C55E]/15 text-[#22C55E] border-[#22C55E]/35 font-semibold',
+    info: 'bg-[#3B82F6]/15 text-[#22D3EE] border-[#3B82F6]/35 font-semibold',
+    warning: 'bg-[#F59E0B]/15 text-[#F59E0B] border-[#F59E0B]/35 font-semibold',
+    error: 'bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/35 font-semibold',
+    neutral: 'bg-[#172642] text-[#94A3B8] border-[#233653] font-medium',
   };
 
   return (

@@ -1,107 +1,110 @@
 import React from 'react';
 import {
+  Activity,
+  BarChart3,
+  CheckCircle2,
+  Coffee,
   Compass,
+  LifeBuoy,
+  MessageSquare,
+  Navigation,
+  ShieldAlert,
   ShieldCheck,
   Zap,
-  ShieldAlert,
-  Activity,
-  CheckCircle2,
-  BarChart3,
-  MessageSquare,
-  Coffee,
-  LifeBuoy,
-  Navigation
 } from 'lucide-react';
 import { Card } from '../ui/Card';
+import { useAuth } from '../../context/AuthContext';
 
 export const FeatureCard: React.FC = () => {
+  const { safetyReserve } = useAuth();
+
   const features = [
     {
       title: '1. Realistic EV Range',
-      value: '265 km',
-      subtitle: 'Physics & weather tuned',
+      value: 'Physics & ML',
+      subtitle: 'Weather & elevation tuned',
       icon: Compass,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#22D3EE] bg-[#22D3EE]/10 border-[#22D3EE]/30',
     },
     {
       title: '2. Dynamic Reserve',
-      value: '18% Buffer',
-      subtitle: 'Configurable (Min 15%)',
+      value: `${safetyReserve}% Buffer`,
+      subtitle: '18% baseline protection',
       icon: ShieldCheck,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
     },
     {
-      title: '3. Smart Charger',
-      value: 'Tata 250kW',
-      subtitle: 'CCS2 • 2/4 Free Ports',
+      title: '3. Charger Discovery',
+      value: 'Live Places',
+      subtitle: 'Google Places + Overpass',
       icon: Zap,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#3B82F6] bg-[#3B82F6]/10 border-[#3B82F6]/30',
     },
     {
       title: '4. Backup Charger',
-      value: 'Zeon 150kW',
-      subtitle: '18 km failover reachability',
+      value: 'Reachability',
+      subtitle: 'Detour failover analysis',
       icon: ShieldAlert,
-      color: 'text-blue-700 bg-blue-50 border-blue-200'
+      color: 'text-[#93C5FD] bg-[#3B82F6]/10 border-[#3B82F6]/30',
     },
     {
-      title: '5. Real-Time Monitoring',
-      value: 'Active Engine',
-      subtitle: 'Adaptive rerouting',
+      title: '5. Live GPS Watch',
+      value: 'Browser GPS',
+      subtitle: 'Real coordinates & speed',
       icon: Activity,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#22D3EE] bg-[#22D3EE]/10 border-[#22D3EE]/30',
     },
     {
-      title: '6. Unnecessary Charge Check',
+      title: '6. Stop Necessity Check',
       value: 'Direct Safe',
-      subtitle: 'Prevents wasteful stops',
+      subtitle: 'Avoids unneeded charging',
       icon: CheckCircle2,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#22C55E] bg-[#22C55E]/10 border-[#22C55E]/30',
     },
     {
-      title: '7. Charger Risk Analytics',
-      value: 'Low Risk',
-      subtitle: '94/100 Reliability Score',
+      title: '7. Charger Risk Engine',
+      value: 'Risk Scoring',
+      subtitle: 'Fault & stall verification',
       icon: BarChart3,
-      color: 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      color: 'text-[#F59E0B] bg-[#F59E0B]/10 border-[#F59E0B]/30',
     },
     {
-      title: '8. Explainable Decision',
-      value: 'Clear Reasoning',
-      subtitle: 'Transparent trip advice',
+      title: '8. Explainable Advice',
+      value: 'Transparent',
+      subtitle: 'Clear energy math',
       icon: MessageSquare,
-      color: 'text-blue-700 bg-blue-50 border-blue-200'
+      color: 'text-[#93C5FD] bg-[#3B82F6]/10 border-[#3B82F6]/30',
     },
     {
-      title: '9. Nearby Café Stop',
-      value: 'Green Leaf Café',
-      subtitle: '1.2 km detour during charging',
+      title: '9. Nearby Rest Stops',
+      value: 'Live Amenities',
+      subtitle: 'Cafés & dining on corridor',
       icon: Coffee,
-      color: 'text-amber-700 bg-amber-50 border-amber-200'
+      color: 'text-[#F59E0B] bg-[#F59E0B]/10 border-[#F59E0B]/30',
     },
     {
       title: '10. Emergency Support',
-      value: 'Safe Stop 500m',
-      subtitle: 'Tyre & roadside dispatch',
+      value: 'GPS SOS',
+      subtitle: 'Roadside & medical finder',
       icon: LifeBuoy,
-      color: 'text-red-700 bg-red-50 border-red-200'
+      color: 'text-[#EF4444] bg-[#EF4444]/10 border-[#EF4444]/30',
     },
     {
       title: '11. Route Intelligence',
-      value: 'Elevation Tuned',
-      subtitle: 'Traffic & weather penalties',
+      value: 'Elevation & Rain',
+      subtitle: 'Open-Meteo live sync',
       icon: Navigation,
-      color: 'text-blue-700 bg-blue-50 border-blue-200'
-    }
+      color: 'text-[#22D3EE] bg-[#22D3EE]/10 border-[#22D3EE]/30',
+    },
   ];
 
   return (
     <div className="space-y-4 pt-2">
-      <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-        <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-          ZEPGO 11 CORE INTELLIGENCE MODULES
+      <div className="flex items-center justify-between border-b border-[#233653] pb-2">
+        <h3 className="text-xs font-bold uppercase tracking-wider text-[#94A3B8]">
+          ZepGO 11 Core Intelligence Capabilities
         </h3>
-        <span className="text-xs text-emerald-700 font-bold">EcoTech Light System Active</span>
+        <span className="text-xs text-[#22D3EE] font-semibold">Live Engine Active</span>
       </div>
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
@@ -111,22 +114,20 @@ export const FeatureCard: React.FC = () => {
             <Card
               key={feat.title}
               variant="solid"
-              className="p-3.5 space-y-2 hover:border-emerald-300 transition-all flex flex-col justify-between"
+              className="p-3.5 space-y-2 flex flex-col justify-between"
             >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-extrabold text-slate-500 uppercase tracking-tight">{feat.title}</span>
-                <div className={`p-1.5 rounded-lg border ${feat.color}`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] font-bold text-[#94A3B8] uppercase tracking-tight">
+                  {feat.title}
+                </span>
+                <div className={`p-1.5 rounded-lg border shrink-0 ${feat.color}`}>
                   <Icon className="w-3.5 h-3.5" />
                 </div>
               </div>
 
               <div>
-                <h4 className="text-sm font-black text-slate-900 tracking-tight">
-                  {feat.value}
-                </h4>
-                <p className="text-[10px] text-slate-500 font-medium">
-                  {feat.subtitle}
-                </p>
+                <h4 className="text-sm font-bold text-[#F8FAFC] tracking-tight">{feat.value}</h4>
+                <p className="text-[11px] text-[#94A3B8]">{feat.subtitle}</p>
               </div>
             </Card>
           );
