@@ -23,6 +23,7 @@ import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
 import { findRoute } from '../data/mockRoutes';
 import { calculateTripPlan } from '../utils/batteryEngine';
+import { postPlanTrip } from '../services/intelligenceApi';
 import type {
   TripPreference,
   TrafficCondition,
@@ -74,7 +75,7 @@ export const PlanTripPage: React.FC = () => {
     { label: 'Maximum Safety Margin', desc: 'Enforces high battery buffer', icon: <ShieldCheck className="w-4 h-4 text-emerald-600" /> }
   ];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!from.trim() || !to.trim()) {
@@ -89,11 +90,41 @@ export const PlanTripPage: React.FC = () => {
       preference,
       { traffic, weather, road },
       departureTime,
-      vehicle
+      { ...vehicle, soc: batterySoc }
     );
 
+    const trafficFactor = traffic === 'heavy' ? 1.25 : traffic === 'moderate' ? 1.12 : 1.0;
+    const weatherFactor = weather === 'rain' ? 1.18 : weather === 'extreme' ? 1.12 : 1.0;
+    const backendRes = await postPlanTrip({
+      origin: from.trim(),
+      destination: to.trim(),
+      vehicle_id: vehicle.id || 'v-nexon-ev-max',
+      current_soc_percent: batterySoc,
+      safety_reserve_percent: storage.getSafetyReserve(),
+      traffic_factor: trafficFactor,
+      weather_factor: weatherFactor,
+      ac_enabled: cabinAc !== 'off',
+      road_condition: road,
+    });
+
+    const syncedResult =
+      backendRes.isLive && backendRes.data
+        ? {
+            ...calculatedResult,
+            adjustedEnergyRequiredKwh: backendRes.data.primary_route.energy_consumption_kwh,
+            arrivalSOC: backendRes.data.primary_route.arrival_soc_percent,
+            decision: (backendRes.data.primary_route.charging_required
+              ? 'UNSAFE_ACTION_REQUIRED'
+              : 'NO_CHARGING_REQUIRED') as typeof calculatedResult.decision,
+            decisionText: backendRes.data.primary_route.charging_status_reason,
+          }
+        : calculatedResult;
+
     try {
-      localStorage.setItem('zepgo_active_trip', JSON.stringify(calculatedResult));
+      localStorage.setItem('zepgo_active_trip', JSON.stringify(syncedResult));
+      if (backendRes.isLive && backendRes.data) {
+        localStorage.setItem('zepgo_active_backend_trip', JSON.stringify(backendRes.data));
+      }
     } catch (err) {
       console.error('Failed to save active trip calculation', err);
     }

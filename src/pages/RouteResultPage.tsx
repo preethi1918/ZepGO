@@ -23,6 +23,7 @@ import { storage } from '../utils/storage';
 import { findRoute } from '../data/mockRoutes';
 import { calculateTripPlan } from '../utils/batteryEngine';
 import { checkBackupReachability } from '../utils/chargerEngine';
+import { fetchRouteComparison } from '../services/intelligenceApi';
 import type { TripCalculationResult, Vehicle, Charger } from '../types';
 
 export const RouteResultPage: React.FC = () => {
@@ -32,7 +33,7 @@ export const RouteResultPage: React.FC = () => {
   const [backupCharger, setBackupCharger] = useState<Charger>(() => storage.getBackupCharger());
   const [selectedRouteIndex, setSelectedRouteIndex] = useState(0);
 
-  const comparisonRoutes = [
+  const [comparisonRoutes, setComparisonRoutes] = useState([
     {
       name: 'Fastest Route via NH544 Expressway',
       tag: 'FASTEST ROUTE',
@@ -66,7 +67,7 @@ export const RouteResultPage: React.FC = () => {
       tollCost: '₹215',
       riskLevel: 'LOW RISK'
     }
-  ];
+  ]);
 
   const [result, setResult] = useState<TripCalculationResult | null>(() => {
     try {
@@ -101,6 +102,34 @@ export const RouteResultPage: React.FC = () => {
     setPrimaryCharger(storage.getPrimaryCharger());
     setBackupCharger(storage.getBackupCharger());
   }, []);
+
+  useEffect(() => {
+    const syncCompare = async () => {
+      if (!result) return;
+      const res = await fetchRouteComparison({
+        origin: result.route.origin,
+        destination: result.route.destination,
+        current_soc_percent: result.startingSOC,
+        safety_reserve_percent: storage.getSafetyReserve(),
+      });
+      if (res.isLive && res.data && res.data.comparison_matrix.length > 0) {
+        setComparisonRoutes(
+          res.data.comparison_matrix.map((item) => ({
+            name: item.name,
+            tag: `${item.type.replace('_', ' ').toUpperCase()} ROUTE`,
+            distanceKm: item.distance_km,
+            eta: item.duration,
+            energyKwh: item.energy_consumption_kwh,
+            arrivalSoc: `${item.expected_arrival_soc}%`,
+            chargingStops: item.expected_arrival_soc < item.safety_reserve_percent ? '1 stop recommended' : '0 stops',
+            tollCost: item.type === 'energy_efficient' ? '₹110' : '₹215',
+            riskLevel: `${item.risk_level} RISK`,
+          }))
+        );
+      }
+    };
+    void syncCompare();
+  }, [result]);
 
   if (!result) {
     return (

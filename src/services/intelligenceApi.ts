@@ -606,3 +606,286 @@ export async function fetchRouteComparison(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+// ============================================================================
+// 7. Vehicles, Trips, Chargers, Live Journey, Amenities, SOS & Settings Clients
+// ============================================================================
+export interface BackendVehicle {
+  id: string;
+  brand: string;
+  model: string;
+  variant?: string;
+  battery_capacity: number;
+  vehicle_efficiency: number;
+  charging_connector: string;
+  max_charging_speed: number;
+  ac_charging_speed?: number;
+  nominal_voltage?: number;
+  curb_weight_kg?: number;
+  default_soc?: number;
+  is_default: boolean;
+  owner_id?: string | null;
+}
+
+export async function fetchVehiclesApi() {
+  return apiRequest<BackendVehicle[]>('/api/vehicles');
+}
+
+export async function createVehicleApi(payload: {
+  brand: string;
+  model: string;
+  battery_capacity: number;
+  vehicle_efficiency: number;
+  charging_connector: string;
+  max_charging_speed: number;
+  default_soc?: number;
+}) {
+  return apiRequest<BackendVehicle>('/api/vehicles', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteVehicleApi(vehicleId: string) {
+  return apiRequest<{ status: string; vehicle_id: string }>(`/api/vehicles/${vehicleId}`, {
+    method: 'DELETE',
+  });
+}
+
+export interface BackendTripPlanRequest {
+  origin: string;
+  destination: string;
+  vehicle_id: string;
+  current_soc_percent: number;
+  safety_reserve_percent: number;
+  traffic_factor: number;
+  weather_factor: number;
+  ac_enabled: boolean;
+  road_condition?: string;
+}
+
+export interface BackendTripPlanResponse {
+  trip_id: string;
+  origin: string;
+  destination: string;
+  vehicle_name: string;
+  initial_soc_percent: number;
+  available_energy_kwh: number;
+  base_range_km: number;
+  estimated_realistic_range_km: number;
+  safety_reserve_percent: number;
+  primary_route: {
+    id: string;
+    name: string;
+    distance_km: number;
+    duration_minutes: number;
+    duration_formatted: string;
+    energy_consumption_kwh: number;
+    arrival_soc_percent: number;
+    charging_required: boolean;
+    charging_status: string;
+    charging_status_reason: string;
+    risk_level: string;
+    safety_score: number;
+    hazard_level: string;
+    regen_recovered_kwh: number;
+    recommended_charger?: {
+      station: { id: string; name: string; charging_speed: number; price_per_kwh: number; available_chargers: number };
+      estimated_charging_cost_inr: number;
+      time_to_charge_minutes: number;
+    } | null;
+  };
+  alternative_routes: unknown[];
+  warnings: string[];
+}
+
+export async function postPlanTrip(payload: BackendTripPlanRequest) {
+  return apiRequest<BackendTripPlanResponse>('/api/trips/plan', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface BackendTripHistoryItem {
+  id: string;
+  date: string;
+  start_location: string;
+  destination: string;
+  vehicle_name: string;
+  distance_km: number;
+  energy_consumed_kwh: number;
+  charging_stops: number;
+  charging_cost_inr: number;
+  duration_minutes: number;
+  duration_formatted: string;
+  average_efficiency_km_per_kwh: number;
+  average_speed_kmh: number;
+  co2_saved_kg: number;
+  safety_reserve_percent: number;
+  status: string;
+  stops_detail?: { station_name: string; energy_added_kwh?: number; cost_inr?: number; duration_min?: number }[];
+}
+
+export async function fetchTripsHistoryApi() {
+  return apiRequest<BackendTripHistoryItem[]>('/api/trips/history');
+}
+
+export interface BackendChargingStation {
+  id: string;
+  name: string;
+  network: string;
+  latitude: number;
+  longitude: number;
+  address: string;
+  connector_type: string;
+  charging_speed: number;
+  price_per_kwh: number;
+  availability: 'Available' | 'Busy' | 'Offline';
+  total_chargers: number;
+  available_chargers: number;
+  estimated_waiting_time: number;
+  reliability_score: number;
+  distance_from_route_km: number;
+  rating: number;
+}
+
+export async function fetchChargingStationsApi() {
+  return apiRequest<BackendChargingStation[]>('/api/charging-stations');
+}
+
+export async function recommendChargersApi(payload: {
+  vehicle_model: string;
+  vehicle_connector: string;
+  vehicle_max_speed: number;
+  battery_capacity: number;
+  current_soc: number;
+  expected_arrival_soc: number;
+  safety_reserve: number;
+}) {
+  return apiRequest<unknown[]>('/api/charging/recommendations', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface BackendJourneyState {
+  id: string;
+  origin: string;
+  destination: string;
+  vehicle_id: string;
+  current_location: string;
+  eta_text: string;
+  distance_remaining_km: number;
+  starting_soc: number;
+  current_soc: number;
+  arrival_soc: number;
+  remaining_range_km: number;
+  reserve_percent: number;
+  safety_margin_percent: number;
+  conditions: { traffic: 'normal' | 'moderate' | 'heavy'; weather: string; road: 'good' | 'congested' | 'poor' };
+  alerts: { id: string; title: string; message: string; severity: 'info' | 'warning' | 'danger'; timestamp: string }[];
+  recommendation: { type: string; title: string; description: string; badgeVariant: 'success' | 'warning' | 'info' };
+  status: string;
+}
+
+export async function startJourneyApi(payload: {
+  origin: string;
+  destination: string;
+  vehicle_id: string;
+  starting_soc: number;
+  distance_remaining_km: number;
+  safety_reserve_percent: number;
+}) {
+  return apiRequest<BackendJourneyState>('/api/journey/start', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateJourneyApi(payload: {
+  journey_id: string;
+  conditions?: { traffic: string; weather: string; road: string };
+  distance_remaining_km?: number;
+  current_soc_percent?: number;
+}) {
+  return apiRequest<BackendJourneyState>('/api/journey/update', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function recalculateJourneyApi(payload: {
+  journey_id: string;
+  traffic_spike?: boolean;
+  weather_worsened?: boolean;
+  additional_drain_rate?: number;
+}) {
+  return apiRequest<{ journey: BackendJourneyState; recalculation: unknown }>('/api/journey/recalculate', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface BackendFacility {
+  id: string;
+  name: string;
+  category: string;
+  distance_from_charger_km: number;
+  open_status: string;
+  rating: number;
+  amenities: string[];
+  address: string;
+}
+
+export async function fetchNearbyFacilitiesApi(stationId: string = 'cs-zeon-salem') {
+  return apiRequest<BackendFacility[]>(`/api/facilities/nearby?station_id=${encodeURIComponent(stationId)}`);
+}
+
+export interface SOSDispatchResponse {
+  ticket_id: string;
+  status: string;
+  issue_type: string;
+  current_location_label: string;
+  nearest_service_center: { name: string; distance_km: number; address: string; phone: string; operating_hours: string };
+  nearest_emergency_charger: { name: string; distance_km: number; available_plugs: number; phone: string };
+  emergency_contacts: { name: string; phone: string }[];
+  instructions: string[];
+  eta_support_minutes: number;
+}
+
+export async function triggerSosApi(payload: {
+  issue_type: string;
+  latitude: number;
+  longitude: number;
+  vehicle_id?: string;
+  current_soc_percent?: number;
+}) {
+  return apiRequest<SOSDispatchResponse>('/api/sos', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export interface BackendUserSettings {
+  safety_reserve_percent: number;
+  route_preference: string;
+  charging_preference: string;
+  preferred_networks: string[];
+  ac_usage_level: string;
+  payload_passengers: number;
+  units: string;
+  preferred_connector: string;
+  notifications: Record<string, boolean>;
+  offline_cache_mode: boolean;
+}
+
+export async function fetchUserSettingsApi() {
+  return apiRequest<{ user_id: string; settings: BackendUserSettings }>('/api/user/settings');
+}
+
+export async function updateUserSettingsApi(payload: Partial<BackendUserSettings>) {
+  return apiRequest<{ status: string; user_id: string; settings: BackendUserSettings }>('/api/user/settings', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}

@@ -30,6 +30,7 @@ import {
 import { storage } from '../utils/storage';
 import { findRoute } from '../data/mockRoutes';
 import { calculateDynamicJourneyDecision, calculateTripPlan } from '../utils/batteryEngine';
+import { postPlanTrip } from '../services/intelligenceApi';
 import type { DynamicDecisionResult } from '../utils/batteryEngine';
 import type { RoadCondition, TrafficCondition, WeatherCondition } from '../types';
 
@@ -81,20 +82,20 @@ export const HomePage: React.FC = () => {
     setOrigin('Chennai Central, TN');
   };
 
-  // Submit Handler: Process Trip Planning Input -> Journey Results
-  const handlePlanJourney = (e: React.FormEvent) => {
+  // Submit Handler: Process Trip Planning Input -> FastAPI + Journey Results
+  const handlePlanJourney = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsAnalyzing(true);
 
     const activeRoute = findRoute(origin, destination, viaStop);
     const updatedRoute = { ...activeRoute, distanceKm: destinationDistanceKm };
-    const tripResult = calculateTripPlan(
+    const localResult = calculateTripPlan(
       updatedRoute,
       'Fastest',
       { traffic: trafficCondition, weather: weatherCondition, road: roadCondition },
       '08:00 AM',
       {
-        id: 'user_veh',
+        id: 'v-nexon-ev-max',
         brand: vehicleModel.split(' ')[0] || 'Tata',
         model: vehicleModel,
         soc: batterySoc,
@@ -108,17 +109,45 @@ export const HomePage: React.FC = () => {
       }
     );
 
+    const trafficFactor = trafficCondition === 'heavy' ? 1.25 : trafficCondition === 'moderate' ? 1.12 : 1.0;
+    const weatherFactor = weatherCondition === 'rain' ? 1.18 : weatherCondition === 'extreme' ? 1.12 : 1.0;
+    const backendRes = await postPlanTrip({
+      origin,
+      destination,
+      vehicle_id: storage.getVehicleData().id || 'v-nexon-ev-max',
+      current_soc_percent: batterySoc,
+      safety_reserve_percent: storage.getSafetyReserve(),
+      traffic_factor: trafficFactor,
+      weather_factor: weatherFactor,
+      ac_enabled: true,
+      road_condition: roadCondition,
+    });
+
+    const syncedResult =
+      backendRes.isLive && backendRes.data
+        ? {
+            ...localResult,
+            adjustedEnergyRequiredKwh: backendRes.data.primary_route.energy_consumption_kwh,
+            arrivalSOC: backendRes.data.primary_route.arrival_soc_percent,
+            decision: (backendRes.data.primary_route.charging_required
+              ? 'UNSAFE_ACTION_REQUIRED'
+              : 'NO_CHARGING_REQUIRED') as typeof localResult.decision,
+            decisionText: backendRes.data.primary_route.charging_status_reason,
+          }
+        : localResult;
+
     try {
-      localStorage.setItem('zepgo_active_trip', JSON.stringify(tripResult));
+      localStorage.setItem('zepgo_active_trip', JSON.stringify(syncedResult));
+      if (backendRes.isLive && backendRes.data) {
+        localStorage.setItem('zepgo_active_backend_trip', JSON.stringify(backendRes.data));
+      }
     } catch (err) {
       console.error('Failed to save trip result', err);
     }
 
-    setTimeout(() => {
-      setIsAnalyzing(false);
-      setHasPlannedJourney(true);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 400);
+    setIsAnalyzing(false);
+    setHasPlannedJourney(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Quick Demo Scenario Preset Loaders
