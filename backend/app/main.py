@@ -19,7 +19,7 @@ from .ml.isolation_forest import (
     get_maintenance_isolation_forest_model,
 )
 from .ml.predict import get_xgb_model
-from .routes import (
+from .api.routes import (
     auth,
     battery_health,
     charging,
@@ -35,6 +35,8 @@ from .routes import (
     trip,
     vehicles,
 )
+from .database.store import db
+from .services.external_providers import ExternalProvidersService
 
 LOG_LEVEL = settings.log_level
 logging.basicConfig(
@@ -162,6 +164,7 @@ app.include_router(trip.router)
 app.include_router(facilities.router)
 app.include_router(sos.router)
 app.include_router(battery_health.router)
+app.include_router(battery_health.battery_alias_router)
 app.include_router(maintenance.router)
 app.include_router(hazards.router)
 app.include_router(driving_behaviour.router)
@@ -201,12 +204,14 @@ def root(request: Request):
 
 @app.get("/health")
 def health_check():
+    db_info = db.get_backend_info()
     return {
         "status": "healthy",
         "service": "zepgo-backend",
-        "version": "1.0.0",
+        "version": settings.app_version,
         "environment": ENV_NAME,
-        "database": "sample-data-layer-active",
+        "database": db_info["primary_store"],
+        "firestore_mirror_active": db_info["firestore_mirror_active"],
         "storage_mode": STORAGE_MODE,
         "safety_reserve_default_percent": 18.0,
     }
@@ -235,18 +240,10 @@ def readiness_check():
             "status": "ready" if stores_ready else "degraded",
             "service": "zepgo-backend",
             "storage_mode": STORAGE_MODE,
+            "database": db.get_backend_info(),
             "ml_models": ml_models,
             "data_stores": data_stores,
-            "external_apis": {
-                "openweather_configured": bool(
-                    os.getenv("OPENWEATHER_API_KEY")
-                    and not os.getenv("OPENWEATHER_API_KEY", "").startswith("optional_")
-                ),
-                "google_maps_configured": bool(
-                    os.getenv("GOOGLE_MAPS_API_KEY")
-                    and not os.getenv("GOOGLE_MAPS_API_KEY", "").startswith("optional_")
-                ),
-            },
+            "external_apis": ExternalProvidersService.get_provider_capabilities(),
         },
     )
 
