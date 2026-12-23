@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { History, Calendar, MapPin, ChevronRight, X } from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
+import { fetchTripsHistoryApi } from '../services/intelligenceApi';
 
 interface TripLog {
   id: string;
@@ -24,7 +25,7 @@ interface TripLog {
 }
 
 export const HistoryPage: React.FC = () => {
-  const [trips] = useState<TripLog[]>([
+  const [trips, setTrips] = useState<TripLog[]>([
     {
       id: 'trip-101',
       date: 'Sep 18, 2026',
@@ -40,40 +41,39 @@ export const HistoryPage: React.FC = () => {
       arrivalSOC: 22,
       chargerUsed: 'Tata Power 250kW Salem Highway Hub',
       vehicleModel: 'Tata Nexon EV (40.5 kWh)'
-    },
-    {
-      id: 'trip-102',
-      date: 'Sep 10, 2026',
-      origin: 'Bengaluru',
-      destination: 'Mysuru',
-      distanceKm: 145,
-      travelTime: '2h 40m',
-      energyConsumedKwh: 23.5,
-      efficiencyWhKm: 162,
-      chargingTimeMin: 0,
-      chargingCost: 0,
-      startingSOC: 85,
-      arrivalSOC: 27,
-      chargerUsed: 'None (Direct Journey)',
-      vehicleModel: 'Tata Nexon EV (40.5 kWh)'
-    },
-    {
-      id: 'trip-103',
-      date: 'Aug 28, 2026',
-      origin: 'Chennai',
-      destination: 'Puducherry',
-      distanceKm: 152,
-      travelTime: '2h 50m',
-      energyConsumedKwh: 24.1,
-      efficiencyWhKm: 158,
-      chargingTimeMin: 0,
-      chargingCost: 0,
-      startingSOC: 78,
-      arrivalSOC: 19,
-      chargerUsed: 'None (Direct Journey)',
-      vehicleModel: 'Tata Nexon EV (40.5 kWh)'
     }
   ]);
+  const [dataSourceLabel, setDataSourceLabel] = useState('Loading History...');
+
+  useEffect(() => {
+    const loadTrips = async () => {
+      const res = await fetchTripsHistoryApi();
+      if (res.isLive && res.data && res.data.length > 0) {
+        setTrips(
+          res.data.map((t) => ({
+            id: t.id,
+            date: t.date,
+            origin: t.start_location,
+            destination: t.destination,
+            distanceKm: t.distance_km,
+            travelTime: t.duration_formatted,
+            energyConsumedKwh: t.energy_consumed_kwh,
+            efficiencyWhKm: Math.round(1000 / Math.max(1, t.average_efficiency_km_per_kwh)),
+            chargingTimeMin: t.stops_detail?.[0]?.duration_min || (t.charging_stops > 0 ? 25 : 0),
+            chargingCost: t.charging_cost_inr,
+            startingSOC: 80,
+            arrivalSOC: Math.max(18, Math.round(80 - (t.energy_consumed_kwh / 40.5) * 100)),
+            chargerUsed: t.stops_detail?.[0]?.station_name || 'None (Direct Journey)',
+            vehicleModel: t.vehicle_name,
+          }))
+        );
+        setDataSourceLabel('Data Lineage: Live Backend Database');
+      } else {
+        setDataSourceLabel('Data Lineage: Offline Sample Cache');
+      }
+    };
+    void loadTrips();
+  }, []);
 
   const [selectedTrip, setSelectedTrip] = useState<TripLog | null>(null);
 
@@ -95,7 +95,7 @@ export const HistoryPage: React.FC = () => {
             </PageSubtitle>
           </div>
 
-          <Badge variant="neutral">Data Lineage: Stored Local History</Badge>
+          <Badge variant="neutral">{dataSourceLabel}</Badge>
         </div>
 
         {/* TRIP LOGS TABLE / CARDS */}

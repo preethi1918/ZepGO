@@ -22,12 +22,13 @@ import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { MOCK_CHARGERS } from '../data/chargers';
 import { calculateChargerRisk, predictArrivalStatus } from '../utils/chargerEngine';
 import { storage } from '../utils/storage';
+import { fetchChargingStationsApi } from '../services/intelligenceApi';
 import type { Charger } from '../types';
 
 export const ChargersPage: React.FC = () => {
   const navigate = useNavigate();
 
-  const [chargers] = useState<Charger[]>(MOCK_CHARGERS);
+  const [chargers, setChargers] = useState<Charger[]>(MOCK_CHARGERS);
   const [primaryCharger, setPrimaryCharger] = useState<Charger>(() => storage.getPrimaryCharger());
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -39,6 +40,33 @@ export const ChargersPage: React.FC = () => {
 
   useEffect(() => {
     setPrimaryCharger(storage.getPrimaryCharger());
+    const syncChargers = async () => {
+      const res = await fetchChargingStationsApi();
+      if (res.isLive && res.data && res.data.length > 0) {
+        setChargers(
+          res.data.map((st) => ({
+            id: st.id,
+            name: st.name,
+            latitude: st.latitude,
+            longitude: st.longitude,
+            distanceKm: Math.round(st.distance_from_route_km * 10) / 10,
+            ports: st.total_chargers,
+            freePorts: st.available_chargers,
+            availability: st.availability,
+            queueLevel: st.estimated_waiting_time > 10 ? 'High' : st.estimated_waiting_time > 0 ? 'Medium' : 'Low',
+            faultRisk: st.reliability_score >= 0.9 ? 'Low' : st.reliability_score >= 0.8 ? 'Medium' : 'High',
+            maintenance: st.availability === 'Offline',
+            pricePerKwh: st.price_per_kwh,
+            connector: (st.connector_type as Charger['connector']) || 'CCS2',
+            chargingSpeed: st.charging_speed,
+            reliabilityScore: Math.round(st.reliability_score * 100),
+            locationName: st.address,
+            address: st.address,
+          }))
+        );
+      }
+    };
+    void syncChargers();
   }, []);
 
   const handleSelectPrimary = (charger: Charger, e: React.MouseEvent) => {

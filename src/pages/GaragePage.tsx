@@ -11,6 +11,7 @@ import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
+import { createVehicleApi, deleteVehicleApi, fetchVehiclesApi } from '../services/intelligenceApi';
 import type { Vehicle } from '../types';
 
 export const GaragePage: React.FC = () => {
@@ -28,8 +29,33 @@ export const GaragePage: React.FC = () => {
   const [newMaxSpeed, setNewMaxSpeed] = useState(50);
 
   useEffect(() => {
-    setVehicles(storage.getGarageVehicles());
-    setActiveVehicleState(storage.getVehicleData());
+    const loadGarage = async () => {
+      const res = await fetchVehiclesApi();
+      if (res.isLive && res.data && res.data.length > 0) {
+        const mapped: Vehicle[] = res.data.map((bv, idx) => ({
+          id: bv.id,
+          brand: bv.brand,
+          model: bv.model,
+          soc: bv.default_soc ?? 62,
+          batteryCapacity: bv.battery_capacity,
+          efficiency: Math.round(1000 / Math.max(0.5, bv.vehicle_efficiency)),
+          connectorType: bv.charging_connector,
+          maxChargingSpeed: bv.max_charging_speed,
+          status: idx === 0 ? 'Active' : 'Idle',
+          currentLocation: 'Salem',
+          vehicleStatus: 'Normal',
+        }));
+        storage.setGarageVehicles(mapped);
+        setVehicles(mapped);
+        const current = storage.getVehicleData();
+        const match = mapped.find((m) => m.id === current.id) || mapped[0];
+        setActiveVehicleState(match);
+        return;
+      }
+      setVehicles(storage.getGarageVehicles());
+      setActiveVehicleState(storage.getVehicleData());
+    };
+    void loadGarage();
   }, []);
 
   const handleSelectActive = (vehId: string) => {
@@ -40,9 +66,15 @@ export const GaragePage: React.FC = () => {
     setTimeout(() => setSuccessMessage(null), 3000);
   };
 
-  const handleDelete = (vehId: string) => {
+  const handleDelete = async (vehId: string) => {
     if (vehicles.length <= 1) {
       alert('You must keep at least one vehicle in your garage.');
+      return;
+    }
+    const delRes = await deleteVehicleApi(vehId);
+    if (delRes.statusCode === 403) {
+      setSuccessMessage(delRes.error || 'Shared catalog EVs cannot be deleted.');
+      setTimeout(() => setSuccessMessage(null), 3000);
       return;
     }
     const updated = vehicles.filter(v => v.id !== vehId);
@@ -54,10 +86,21 @@ export const GaragePage: React.FC = () => {
     }
   };
 
-  const handleAddVehicle = (e: React.FormEvent) => {
+  const handleAddVehicle = async (e: React.FormEvent) => {
     e.preventDefault();
+    const effKmKwh = Number((1000 / Math.max(50, Number(newEfficiency))).toFixed(2));
+    const apiRes = await createVehicleApi({
+      brand: newBrand,
+      model: newModel,
+      battery_capacity: Number(newCapacity),
+      vehicle_efficiency: effKmKwh,
+      charging_connector: newConnector,
+      max_charging_speed: Number(newMaxSpeed),
+      default_soc: 80,
+    });
+
     const newVeh: Vehicle = {
-      id: `veh_${Date.now()}`,
+      id: apiRes.isLive && apiRes.data ? apiRes.data.id : `veh_${Date.now()}`,
       brand: newBrand,
       model: newModel,
       soc: 80,
@@ -74,7 +117,7 @@ export const GaragePage: React.FC = () => {
     storage.setGarageVehicles(updated);
     setVehicles(updated);
     setShowAddModal(false);
-    setSuccessMessage(`${newVeh.brand} ${newVeh.model} added to your garage!`);
+    setSuccessMessage(`${newVeh.brand} ${newVeh.model} saved ${apiRes.isLive ? 'to database' : 'locally (offline mode)'}!`);
     setTimeout(() => setSuccessMessage(null), 3000);
   };
 

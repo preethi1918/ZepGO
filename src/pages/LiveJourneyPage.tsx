@@ -24,30 +24,33 @@ import { JourneyAlertList } from '../components/live/JourneyAlertList';
 import { ActionRecommendationWidget } from '../components/live/ActionRecommendationWidget';
 import { storage } from '../utils/storage';
 import { recalculateJourneyState } from '../utils/liveJourneyEngine';
+import { startJourneyApi, updateJourneyApi } from '../services/intelligenceApi';
 import type { LiveJourneyState, Vehicle, EnvironmentalConditions } from '../types';
 
 export const LiveJourneyPage: React.FC = () => {
   const navigate = useNavigate();
 
   const [vehicle, setVehicle] = useState<Vehicle>(() => storage.getVehicleData());
+  const [journeyId, setJourneyId] = useState<string | null>(null);
 
   const [journeyState, setJourneyState] = useState<LiveJourneyState>(() => {
     const defaultVeh = storage.getVehicleData();
     const soc = defaultVeh.soc ?? 82;
+    const reserve = storage.getSafetyReserve();
     const initialConditions: EnvironmentalConditions = { traffic: 'normal', weather: 'normal', road: 'good' };
 
     return {
-      origin: 'Chennai',
+      origin: 'Salem',
       destination: 'Coimbatore',
       currentLocation: 'NH-44 Salem Corridor',
-      etaText: '2h 45m',
-      distanceRemainingKm: 180,
+      etaText: '2h 15m',
+      distanceRemainingKm: 142,
       startingSOC: soc,
       currentSOC: soc,
-      arrivalSOC: 21,
-      remainingRangeKm: 397,
-      reservePercent: 15,
-      safetyMarginPercent: 21,
+      arrivalSOC: 28,
+      remainingRangeKm: 245,
+      reservePercent: reserve,
+      safetyMarginPercent: 10,
       conditions: initialConditions,
       isOnline: true,
       alerts: [
@@ -71,11 +74,85 @@ export const LiveJourneyPage: React.FC = () => {
   useEffect(() => {
     const activeVeh = storage.getVehicleData();
     setVehicle(activeVeh);
+    const bootJourney = async () => {
+      const res = await startJourneyApi({
+        origin: 'Salem',
+        destination: 'Coimbatore',
+        vehicle_id: activeVeh.id || 'v-nexon-ev-max',
+        starting_soc: activeVeh.soc ?? 62,
+        distance_remaining_km: 142,
+        safety_reserve_percent: storage.getSafetyReserve(),
+      });
+      if (res.isLive && res.data) {
+        const j = res.data;
+        setJourneyId(j.id);
+        setJourneyState((prev) => ({
+          ...prev,
+          origin: j.origin,
+          destination: j.destination,
+          currentLocation: j.current_location,
+          etaText: j.eta_text,
+          distanceRemainingKm: j.distance_remaining_km,
+          startingSOC: j.starting_soc,
+          currentSOC: j.current_soc,
+          arrivalSOC: j.arrival_soc,
+          remainingRangeKm: j.remaining_range_km,
+          reservePercent: j.reserve_percent,
+          safetyMarginPercent: j.safety_margin_percent,
+          alerts: j.alerts.map((a) => ({
+            ...a,
+            severity: a.severity === 'danger' ? 'critical' : a.severity,
+          })),
+          recommendation: {
+            ...j.recommendation,
+            type:
+              j.recommendation.type === 'CHARGING_REQUIRED'
+                ? 'CHARGE_AT_RECOMMENDED_CHARGER'
+                : j.recommendation.type === 'CHARGING_RECOMMENDED'
+                ? 'VIEW_BACKUP_CHARGER'
+                : 'NO_ACTION_REQUIRED',
+          },
+        }));
+      }
+    };
+    void bootJourney();
   }, []);
 
-  const handleConditionChange = (newConditions: EnvironmentalConditions) => {
-    const updated = recalculateJourneyState(journeyState, newConditions, vehicle);
-    setJourneyState(updated);
+  const handleConditionChange = async (newConditions: EnvironmentalConditions) => {
+    const localUpdated = recalculateJourneyState(journeyState, newConditions, vehicle);
+    setJourneyState(localUpdated);
+    if (journeyId && journeyState.isOnline) {
+      const res = await updateJourneyApi({
+        journey_id: journeyId,
+        conditions: newConditions,
+        distance_remaining_km: journeyState.distanceRemainingKm,
+        current_soc_percent: journeyState.currentSOC,
+      });
+      if (res.isLive && res.data) {
+        const j = res.data;
+        setJourneyState((prev) => ({
+          ...prev,
+          etaText: j.eta_text,
+          arrivalSOC: j.arrival_soc,
+          remainingRangeKm: j.remaining_range_km,
+          safetyMarginPercent: j.safety_margin_percent,
+          conditions: newConditions,
+          alerts: j.alerts.map((a) => ({
+            ...a,
+            severity: a.severity === 'danger' ? 'critical' : a.severity,
+          })),
+          recommendation: {
+            ...j.recommendation,
+            type:
+              j.recommendation.type === 'CHARGING_REQUIRED'
+                ? 'CHARGE_AT_RECOMMENDED_CHARGER'
+                : j.recommendation.type === 'CHARGING_RECOMMENDED'
+                ? 'VIEW_BACKUP_CHARGER'
+                : 'NO_ACTION_REQUIRED',
+          },
+        }));
+      }
+    }
   };
 
   const handleToggleOnline = () => {

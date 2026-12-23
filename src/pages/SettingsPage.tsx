@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Settings, ShieldCheck, Bell, Globe, Save, CheckCircle2, CloudOff, Compass } from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
 import { Card } from '../components/ui/Card';
@@ -6,6 +6,8 @@ import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
 import { storage } from '../utils/storage';
+import { getAuthToken } from '../services/api';
+import { fetchUserSettingsApi, updateUserSettingsApi } from '../services/intelligenceApi';
 
 export const SettingsPage: React.FC = () => {
   const [reservePercent, setReservePercent] = useState(() => storage.getSafetyReserve());
@@ -22,7 +24,26 @@ export const SettingsPage: React.FC = () => {
   const [offlineCacheMode, setOfflineCacheMode] = useState(true);
   const [savedSuccess, setSavedSuccess] = useState(false);
 
-  const handleSave = (e: React.FormEvent) => {
+  useEffect(() => {
+    const loadSettings = async () => {
+      if (!getAuthToken()) return;
+      const res = await fetchUserSettingsApi();
+      if (res.isLive && res.data?.settings) {
+        const s = res.data.settings;
+        setReservePercent(s.safety_reserve_percent);
+        storage.setSafetyReserve(s.safety_reserve_percent);
+        if (s.units === 'km' || s.units === 'mi') setUnits(s.units);
+        if (s.preferred_connector) setPreferredConnector(s.preferred_connector);
+        if (s.notifications) {
+          setNotifications((prev) => ({ ...prev, ...s.notifications }));
+        }
+        setOfflineCacheMode(s.offline_cache_mode);
+      }
+    };
+    void loadSettings();
+  }, []);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     storage.setSafetyReserve(reservePercent);
     try {
@@ -37,6 +58,17 @@ export const SettingsPage: React.FC = () => {
       }));
     } catch (err) {
       console.error('Failed to save settings', err);
+    }
+    if (getAuthToken()) {
+      await updateUserSettingsApi({
+        safety_reserve_percent: reservePercent,
+        route_preference: routePreference.toLowerCase().replace(/\s+/g, '_'),
+        charging_preference: chargingPreference.toLowerCase().replace(/\s+/g, '_'),
+        units,
+        preferred_connector: preferredConnector,
+        notifications,
+        offline_cache_mode: offlineCacheMode,
+      });
     }
     setSavedSuccess(true);
     setTimeout(() => setSavedSuccess(false), 3000);

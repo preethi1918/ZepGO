@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { LifeBuoy, AlertTriangle, ShieldCheck, Wrench, Zap, Phone, Navigation, CheckCircle2, ArrowRight } from 'lucide-react';
 import { AppLayout } from '../layouts/AppLayout';
@@ -6,6 +6,8 @@ import { Card } from '../components/ui/Card';
 import { Button } from '../components/ui/Button';
 import { Badge } from '../components/ui/Badge';
 import { PageTitle, PageSubtitle } from '../components/ui/PageTitle';
+import { storage } from '../utils/storage';
+import { triggerSosApi, type SOSDispatchResponse } from '../services/intelligenceApi';
 
 type EmergencyType = 'Tyre Problem' | 'Vehicle Problem' | 'Low Battery' | 'Charger Unavailable' | 'Need Safe Stopping Place';
 
@@ -13,6 +15,31 @@ export const AssistancePage: React.FC = () => {
   const navigate = useNavigate();
 
   const [selectedIssue, setSelectedIssue] = useState<EmergencyType>('Tyre Problem');
+  const [sosDispatch, setSosDispatch] = useState<SOSDispatchResponse | null>(null);
+
+  useEffect(() => {
+    const syncSos = async () => {
+      const issueMap: Record<EmergencyType, string> = {
+        'Tyre Problem': 'flat_tyre',
+        'Vehicle Problem': 'breakdown',
+        'Low Battery': 'low_battery',
+        'Charger Unavailable': 'low_battery',
+        'Need Safe Stopping Place': 'general',
+      };
+      const veh = storage.getVehicleData();
+      const res = await triggerSosApi({
+        issue_type: issueMap[selectedIssue],
+        latitude: 11.6643,
+        longitude: 78.146,
+        vehicle_id: veh.id || 'v-nexon-ev-max',
+        current_soc_percent: veh.soc ?? 18,
+      });
+      if (res.isLive && res.data) {
+        setSosDispatch(res.data);
+      }
+    };
+    void syncSos();
+  }, [selectedIssue]);
 
   const issues: { type: EmergencyType; desc: string; icon: React.ReactNode }[] = [
     { type: 'Tyre Problem', desc: 'Puncture, pressure drop or blowout', icon: <Wrench className="w-5 h-5 text-amber-600" /> },
@@ -82,11 +109,18 @@ export const AssistancePage: React.FC = () => {
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-4">
             <div>
               <span className="text-[10px] font-extrabold text-rose-700 uppercase tracking-wider block">
-                ACTIVE ASSISTANCE PLAN FOR
+                ACTIVE ASSISTANCE PLAN FOR {sosDispatch ? `(TICKET ${sosDispatch.ticket_id})` : ''}
               </span>
               <h2 className="text-xl font-black text-slate-900">{selectedIssue}</h2>
+              {sosDispatch && (
+                <p className="text-xs text-slate-600 mt-0.5">
+                  {sosDispatch.current_location_label} • Nearest Service: {sosDispatch.nearest_service_center.name} ({sosDispatch.nearest_service_center.distance_km} km)
+                </p>
+              )}
             </div>
-            <Badge variant="warning">Prioritizing Nearest Safe Option</Badge>
+            <Badge variant="warning">
+              {sosDispatch ? `ETA Support ~${sosDispatch.eta_support_minutes}m` : 'Prioritizing Nearest Safe Option'}
+            </Badge>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
