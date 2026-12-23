@@ -1,4 +1,4 @@
-from fastapi.middleware.cors import CORSMiddleware
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from routes.health import router as health_router
@@ -13,7 +13,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        "https://zepgo.vercel.app"
+        "https://zepgo.vercel.app",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -23,13 +23,15 @@ app.add_middleware(
 # Include routers
 app.include_router(health_router)
 
+
 @app.get("/")
 def read_root():
     return {
         "message": "Welcome to ZepGO Backend API",
         "phase": "Phase 1 - Project Foundation + UI",
-        "docs_url": "/docs"
+        "docs_url": "/docs",
     }
+
 
 if __name__ == "__main__":
     import uvicorn
