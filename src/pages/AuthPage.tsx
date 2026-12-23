@@ -11,6 +11,8 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess = () => { wind
   const [email, setEmail] = useState('preethi@zepgo.in');
   const [password, setPassword] = useState('password123');
   const [name, setName] = useState('Preethi');
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   // Onboarding vehicle state (Section 9)
   const [selectedBrand, setSelectedBrand] = useState('Tata');
@@ -22,13 +24,27 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess = () => { wind
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
-    await AuthService.login(email, password);
+    setAuthError(null);
+    setSubmitting(true);
+    const res = await AuthService.login(email, password);
+    setSubmitting(false);
+    if (!res.success) {
+      setAuthError(res.error || 'Invalid credentials');
+      return;
+    }
     onAuthSuccess();
   };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
-    await AuthService.register(name, email);
+    setAuthError(null);
+    setSubmitting(true);
+    const res = await AuthService.register(name, email, password);
+    setSubmitting(false);
+    if (!res.success) {
+      setAuthError(res.error || 'Registration failed');
+      return;
+    }
     setMode('onboarding');
   };
 
@@ -53,6 +69,12 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess = () => { wind
               : 'AI-Powered EV Navigation & Charging Intelligence Platform'}
           </p>
         </div>
+
+        {authError && (
+          <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+            {authError}
+          </div>
+        )}
 
         {mode === 'login' && (
           <form onSubmit={handleLogin} className="space-y-4">
@@ -96,9 +118,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess = () => { wind
               </button>
             </div>
 
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Password (min 6 chars)</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-900 focus:outline-emerald-500"
+              />
+            </div>
+
             <button
               type="submit"
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <span>Sign In</span>
               <ArrowRight size={16} />
@@ -140,9 +175,22 @@ export const AuthPage: React.FC<AuthPageProps> = ({ onAuthSuccess = () => { wind
               />
             </div>
 
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-1">Password (min 6 chars)</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+                minLength={6}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-slate-900 focus:outline-emerald-500"
+              />
+            </div>
+
             <button
               type="submit"
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer"
+              disabled={submitting}
+              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-sm rounded-xl shadow-xs transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               <span>Continue to Vehicle Setup</span>
               <ArrowRight size={16} />

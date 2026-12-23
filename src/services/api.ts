@@ -13,6 +13,27 @@ const rawBaseUrl =
 const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '');
 const DEFAULT_TIMEOUT_MS = 15000;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
+const AUTH_TOKEN_KEY = 'zepgo_auth_token';
+
+export function getAuthToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // ignore storage quota failures
+  }
+}
 
 export interface ApiResponse<T> {
   data: T | null;
@@ -31,11 +52,13 @@ async function singleFetch<T>(
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    const token = getAuthToken();
     const response = await fetch(url, {
       ...options,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
     });
