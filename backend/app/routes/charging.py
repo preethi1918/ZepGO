@@ -35,6 +35,7 @@ def get_charging_station(station_id: str):
     return station
 
 @router.post("/charging/recommend", response_model=List[ChargerRecommendation])
+@router.post("/charging/recommendations", response_model=List[ChargerRecommendation])
 def recommend_charging_stations(payload: RecommendChargerRequest):
     stations = ChargingService.load_stations()
     return ChargingService.rank_chargers(

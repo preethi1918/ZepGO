@@ -1,9 +1,12 @@
 from typing import List, Literal, Optional
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
+
 from ..services.battery_health_service import BatteryHealthService
 
 router = APIRouter(prefix="/api/battery-health", tags=["Battery Health AI"])
+battery_alias_router = APIRouter(prefix="/api/battery", tags=["Battery Health AI"])
 
 
 class BatteryHealthAnalyzeRequest(BaseModel):
@@ -34,6 +37,7 @@ class BatteryHealthAnalyzeRequest(BaseModel):
 
 
 @router.post("/analyze")
+@battery_alias_router.post("/health")
 def analyze_battery_health(payload: BatteryHealthAnalyzeRequest):
     try:
         return BatteryHealthService.analyze_battery_health(
@@ -55,5 +59,6 @@ def analyze_battery_health(payload: BatteryHealthAnalyzeRequest):
 
 
 @router.get("/summary/{vehicle_id}")
+@battery_alias_router.get("/health/{vehicle_id}")
 def get_battery_health_summary(vehicle_id: str):
     return BatteryHealthService.analyze_battery_health(vehicle_id=vehicle_id)

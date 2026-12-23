@@ -73,6 +73,7 @@ class RegenAnalyzeRequest(BaseModel):
     vehicle_regen_efficiency: Optional[float] = Field(None, ge=0.3, le=0.85)
 
 @router.post("/range/predict")
+@router.post("/prediction/range")
 def predict_range(payload: RangePredictRequest):
     try:
         return RangeService.estimate_range(
@@ -99,6 +100,7 @@ def predict_range(payload: RangePredictRequest):
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 @router.post("/energy/predict")
+@router.post("/prediction/energy")
 def predict_energy(payload: EnergyPredictRequest):
     try:
         return EnergyService.predict_energy(

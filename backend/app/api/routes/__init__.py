@@ -1,0 +1,33 @@
+from ...routes import (
+    auth,
+    battery_health,
+    charging,
+    driving_behaviour,
+    facilities,
+    hazards,
+    journey,
+    maintenance,
+    prediction,
+    risk,
+    settings,
+    sos,
+    trip,
+    vehicles,
+)
+
+__all__ = [
+    "auth",
+    "vehicles",
+    "prediction",
+    "charging",
+    "risk",
+    "trip",
+    "journey",
+    "facilities",
+    "sos",
+    "settings",
+    "battery_health",
+    "maintenance",
+    "hazards",
+    "driving_behaviour",
+]
