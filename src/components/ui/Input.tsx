@@ -23,7 +23,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         {label && (
           <label
             htmlFor={inputId}
-            className="text-xs font-semibold uppercase tracking-wider text-slate-700 flex items-center justify-between"
+            className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8] flex items-center justify-between"
           >
             <span>{label}</span>
           </label>
@@ -31,7 +31,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
 
         <div className="relative flex items-center">
           {leftIcon && (
-            <div className="absolute left-3.5 text-slate-400 pointer-events-none flex items-center justify-center">
+            <div className="absolute left-3.5 text-[#94A3B8] pointer-events-none flex items-center justify-center">
               {leftIcon}
             </div>
           )}
@@ -43,13 +43,13 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
             aria-invalid={!!error}
             aria-describedby={error ? errorId : undefined}
             className={cn(
-              'w-full bg-white text-slate-900 placeholder-slate-400 text-sm rounded-xl px-4 py-3 border transition-all duration-200 outline-none shadow-xs',
-              'focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-600',
+              'w-full bg-[#0D1528] text-[#F8FAFC] placeholder-[#64748B] text-sm rounded-xl px-4 py-3 border transition-colors duration-200 outline-none',
+              'focus:ring-2 focus:ring-[#3B82F6]/30 focus:border-[#3B82F6]',
               leftIcon ? 'pl-10' : 'pl-4',
               isPassword ? 'pr-11' : 'pr-4',
               error
-                ? 'border-red-500 text-red-900 focus:ring-red-500/20 focus:border-red-600 bg-red-50/30'
-                : 'border-slate-200 hover:border-slate-300',
+                ? 'border-[#EF4444] text-[#F8FAFC] focus:ring-[#EF4444]/30 focus:border-[#EF4444]'
+                : 'border-[#233653] hover:border-[#3B82F6]/60',
               className
             )}
             {...props}
@@ -61,7 +61,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
               onClick={() => setShowPassword(!showPassword)}
               tabIndex={-1}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
-              className="absolute right-3.5 text-slate-400 hover:text-slate-600 transition-colors focus:outline-none"
+              className="absolute right-3.5 text-[#94A3B8] hover:text-[#F8FAFC] transition-colors focus:outline-none"
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
@@ -69,12 +69,12 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
         </div>
 
         {error ? (
-          <p id={errorId} className="text-xs font-medium text-red-600 flex items-center gap-1 mt-1" role="alert">
+          <p id={errorId} className="text-xs font-medium text-[#EF4444] flex items-center gap-1 mt-1" role="alert">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>{error}</span>
           </p>
         ) : hint ? (
-          <p className="text-xs text-slate-500">{hint}</p>
+          <p className="text-xs text-[#94A3B8]">{hint}</p>
         ) : null}
       </div>
     );

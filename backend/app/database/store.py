@@ -404,6 +404,15 @@ class DatabaseStore:
         firestore_mirror.sync_document("users", user_id, user_doc)
         return user_doc
 
+    def update_user_password(self, email: str, password_hash: str) -> bool:
+        clean_email = email.lower().strip()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET password_hash = ? WHERE email = ?",
+                (password_hash, clean_email),
+            )
+            return cur.rowcount > 0
+
     def update_user_profile(
         self,
         user_id: str,
@@ -426,6 +435,15 @@ class DatabaseStore:
             user_doc = self._build_safe_user(conn, updated_row)
         firestore_mirror.sync_document("users", user_id, user_doc)
         return user_doc
+
+    def update_user_password(self, email: str, password_hash: str) -> bool:
+        clean_email = email.lower().strip()
+        with self._lock, self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE users SET password_hash = ? WHERE email = ?",
+                (password_hash, clean_email),
+            )
+            return cur.rowcount > 0
 
     def get_user_settings(self, user_id: str) -> Dict[str, Any]:
         with self._lock, self._connect() as conn:

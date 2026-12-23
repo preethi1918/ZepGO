@@ -8,9 +8,9 @@
 const rawBaseUrl =
   import.meta.env.VITE_API_BASE_URL ||
   import.meta.env.VITE_API_URL ||
-  (import.meta.env.DEV ? 'http://127.0.0.1:8000' : '');
+  '';
 
-const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '');
+export const API_BASE_URL = rawBaseUrl.replace(/\/+$/, '');
 const DEFAULT_TIMEOUT_MS = 15000;
 const RETRYABLE_STATUSES = new Set([502, 503, 504]);
 const AUTH_TOKEN_KEY = 'zepgo_auth_token';

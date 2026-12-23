@@ -33,6 +33,7 @@ from .api.routes import (
     settings as settings_route,
     sos,
     trip,
+    user_workspace,
     vehicles,
 )
 from .database.store import db
@@ -66,7 +67,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"] if IS_WILDCARD_CORS else ALLOWED_ORIGINS,
     allow_credentials=False if IS_WILDCARD_CORS else True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
 
@@ -170,6 +171,7 @@ app.include_router(hazards.router)
 app.include_router(driving_behaviour.router)
 app.include_router(journey.router)
 app.include_router(settings_route.router)
+app.include_router(user_workspace.router)
 
 # Static frontend mount if dist exists
 BASE_DIR = Path(__file__).resolve().parent.parent.parent

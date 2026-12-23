@@ -3,17 +3,28 @@ import type {
   RiskLevel,
   ArrivalPredictionStatus,
   BackupAnalysisResult,
-  Vehicle
+  Vehicle,
 } from '../types';
+import { haversineDistanceKm } from './geoMath';
 
 /**
- * Calculates composite risk level for a charger (Low, Medium, High)
+ * Calculates composite risk level for a charger honestly, returning 'Unknown' when live telemetry is unavailable.
  */
 export function calculateChargerRisk(charger: Charger): RiskLevel {
   if (charger.maintenance) return 'High';
   if (charger.faultRisk === 'High') return 'High';
   if (charger.freePorts === 0 && charger.queueLevel === 'High') return 'High';
-  if (charger.reliabilityScore < 80) return 'High';
+  if (charger.reliabilityScore !== null && charger.reliabilityScore < 80) return 'High';
+
+  const hasTelemetry =
+    charger.isAvailabilityVerified ||
+    charger.reliabilityScore !== null ||
+    charger.queueLevel !== 'Unknown' ||
+    charger.faultRisk !== 'Unknown';
+
+  if (!hasTelemetry) {
+    return 'Unknown';
+  }
 
   let riskPoints = 0;
 
@@ -24,7 +35,7 @@ export function calculateChargerRisk(charger: Charger): RiskLevel {
   else if (charger.queueLevel === 'Medium') riskPoints += 1;
 
   if (charger.faultRisk === 'Medium') riskPoints += 1;
-  if (charger.reliabilityScore < 90) riskPoints += 1;
+  if (charger.reliabilityScore !== null && charger.reliabilityScore < 90) riskPoints += 1;
 
   if (riskPoints >= 3) return 'High';
   if (riskPoints >= 1) return 'Medium';
@@ -32,13 +43,19 @@ export function calculateChargerRisk(charger: Charger): RiskLevel {
 }
 
 /**
- * Predicts arrival status based on current telematics & estimated travel time
+ * Reports charger arrival availability only when real provider telemetry supports it.
  */
 export function predictArrivalStatus(
   charger: Charger,
   _etaMinutes: number = 90
 ): ArrivalPredictionStatus {
-  if (charger.maintenance) return 'Likely Unavailable';
+  if (charger.maintenance || charger.availability === 'Offline') {
+    return 'Likely Unavailable';
+  }
+
+  if (!charger.isAvailabilityVerified) {
+    return 'Availability Unknown (No Live Stall Feed)';
+  }
 
   if (charger.freePorts === 0 && charger.queueLevel === 'High') {
     return 'Likely Unavailable';
@@ -48,7 +65,7 @@ export function predictArrivalStatus(
     return 'May Be Busy';
   }
 
-  if (charger.reliabilityScore < 85 || charger.faultRisk === 'Medium') {
+  if ((charger.reliabilityScore !== null && charger.reliabilityScore < 85) || charger.faultRisk === 'Medium') {
     return 'Availability Uncertain';
   }
 
@@ -56,42 +73,47 @@ export function predictArrivalStatus(
 }
 
 /**
- * Analyzes backup charger reachability & safety buffer if primary charger fails
+ * Analyzes backup charger reachability & 18% safety buffer using actual geographic coordinates.
  */
 export function checkBackupReachability(
   primaryCharger: Charger,
   backupCharger: Charger,
   vehicle: Vehicle,
-  currentSOC: number = 82
+  currentSOC: number = 62
 ): BackupAnalysisResult {
-  const batteryCapacity = vehicle.batteryCapacity || 75;
+  const batteryCapacity = vehicle.batteryCapacity || 40.5;
   const efficiency = vehicle.efficiency || 155;
   const effKwhPerKm = efficiency / 1000;
 
   const totalAvailableEnergy = batteryCapacity * (currentSOC / 100);
 
-  // Energy & Arrival SOC at Primary
-  const primaryDistanceKm = primaryCharger.distanceKm;
+  const primaryDistanceKm = Math.round(primaryCharger.distanceKm * 10) / 10;
   const energyToPrimary = primaryDistanceKm * effKwhPerKm;
   const primaryArrivalSOC = Math.max(
     0,
     Math.round(((totalAvailableEnergy - energyToPrimary) / batteryCapacity) * 100 * 10) / 10
   );
 
-  // Extra distance to Backup beyond Primary
-  const extraBackupDistanceKm = Math.max(12, Math.abs(backupCharger.distanceKm - primaryCharger.distanceKm));
+  // Use true coordinate-based inter-station distance (+1.18x road winding factor) instead of guessing
+  const straightInterKm = haversineDistanceKm(
+    { lat: primaryCharger.latitude, lng: primaryCharger.longitude },
+    { lat: backupCharger.latitude, lng: backupCharger.longitude }
+  );
+  const extraBackupDistanceKm = Math.max(
+    1,
+    Math.round(straightInterKm * 1.18 * 10) / 10
+  );
+
   const totalDistanceToBackup = primaryDistanceKm + extraBackupDistanceKm;
   const energyToBackup = totalDistanceToBackup * effKwhPerKm;
 
-  // Arrival SOC at Backup if Primary fails
   const backupArrivalSOCIfPrimaryFails = Math.max(
     0,
     Math.round(((totalAvailableEnergy - energyToBackup) / batteryCapacity) * 100 * 10) / 10
   );
 
-  const requiredReserveSOC = 15;
+  const requiredReserveSOC = 18;
   const isBackupReachable = backupArrivalSOCIfPrimaryFails >= requiredReserveSOC;
-
   const statusText = isBackupReachable ? 'BACKUP REACHABLE' : 'BACKUP NOT SAFE';
 
   return {
@@ -103,12 +125,12 @@ export function checkBackupReachability(
     backupArrivalSOCIfPrimaryFails,
     requiredReserveSOC,
     isBackupReachable,
-    statusText
+    statusText,
   };
 }
 
 /**
- * Finds a safe alternative backup charger if candidate backup is unsafe
+ * Finds a safe alternative backup charger from discovered candidates.
  */
 export function findAlternativeBackup(
   primaryCharger: Charger,
@@ -118,7 +140,8 @@ export function findAlternativeBackup(
 ): Charger | undefined {
   return allChargers.find((c) => {
     if (c.id === primaryCharger.id) return false;
+    if (c.availability === 'Offline' || c.maintenance) return false;
     const analysis = checkBackupReachability(primaryCharger, c, vehicle, currentSOC);
-    return analysis.isBackupReachable && c.availability === 'Available';
+    return analysis.isBackupReachable;
   });
 }

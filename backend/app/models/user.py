@@ -1,4 +1,4 @@
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -31,6 +31,7 @@ class UserRegister(BaseModel):
     password: str = Field(..., min_length=6, max_length=128)
     phone: Optional[str] = "+91 98765 43210"
     vehicle_id: Optional[str] = "v-nexon-ev-max"
+    initialVehicle: Optional[Dict[str, Any]] = None
 
 
 class UserProfileUpdate(BaseModel):

@@ -12,15 +12,15 @@ export const Card: React.FC<CardProps> = ({
   ...props
 }) => {
   const variants = {
-    glass: 'bg-white border border-slate-200 shadow-sm hover:shadow-md hover:border-slate-300',
-    solid: 'bg-white border border-slate-200 shadow-sm',
-    glow: 'bg-emerald-50/50 border border-emerald-200/80 shadow-sm hover:shadow-md'
+    glass: 'bg-[#111D33] border border-[#233653] shadow-lg hover:border-[#3B82F6]/50',
+    solid: 'bg-[#111D33] border border-[#233653] shadow-md',
+    glow: 'bg-[#172642] border border-[#3B82F6]/40 shadow-lg shadow-[#2563EB]/10',
   };
 
   return (
     <div
       className={cn(
-        'rounded-2xl p-6 transition-all duration-200 text-slate-900',
+        'rounded-2xl p-5 sm:p-6 transition-colors duration-200 text-[#F8FAFC]',
         variants[variant],
         className
       )}

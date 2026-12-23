@@ -8,33 +8,37 @@ import type {
   TripCalculationResult
 } from '../types';
 
-export const DEFAULT_SAFETY_RESERVE_PERCENT = 15;
+export const DEFAULT_SAFETY_RESERVE_PERCENT = 18;
 
 /**
  * Calculates dynamic safety reserve % based on traffic, weather & road hazard risk
- * Normal: 15% reserve
- * Heavy traffic or rain: 18% reserve
+ * Normal / Moderate: 18% baseline reserve (ZepGO standard safety reserve)
+ * Heavy traffic or rain: 19% reserve
  * High-risk (congested / extreme / poor road): 20% reserve
  */
 export function calculateDynamicSafetyReserve(
   traffic: string,
   weather: string,
-  road: string
+  road: string,
+  baseReservePercent: number = DEFAULT_SAFETY_RESERVE_PERCENT
 ): { reservePercent: number; reserveReason: string } {
+  const base = Math.max(5, Math.min(50, Math.round(baseReservePercent || DEFAULT_SAFETY_RESERVE_PERCENT)));
   if (traffic === 'congested' || weather === 'extreme' || road === 'poor') {
+    const elevated = Math.min(50, base + 2);
     return {
-      reservePercent: 20,
-      reserveReason: 'High-risk conditions detected (severe traffic, extreme weather, or rough terrain) — safety reserve increased to 20%.'
+      reservePercent: elevated,
+      reserveReason: `High-risk conditions detected (severe traffic, extreme weather, or rough terrain) — safety reserve elevated from ${base}% to ${elevated}%.`,
     };
   } else if (traffic === 'heavy' || weather === 'rain') {
+    const elevated = Math.min(50, base + 1);
     return {
-      reservePercent: 18,
-      reserveReason: 'Heavy traffic or rain detected — safety reserve increased from 15% to 18%.'
+      reservePercent: elevated,
+      reserveReason: `Heavy traffic or rain detected — safety reserve increased from ${base}% to ${elevated}%.`,
     };
   } else {
     return {
-      reservePercent: 15,
-      reserveReason: 'Normal driving conditions — standard 15% safety buffer applied.'
+      reservePercent: base,
+      reserveReason: `Normal driving conditions — ${base}% safety reserve applied.`,
     };
   }
 }
@@ -196,7 +200,8 @@ export function calculateTripPlan(
   preference: TripPreference,
   conditions: EnvironmentalConditions,
   departureTime: string,
-  vehicle: Vehicle
+  vehicle: Vehicle,
+  baseReservePercent: number = DEFAULT_SAFETY_RESERVE_PERCENT
 ): TripCalculationResult {
   const distanceKm = route.distanceKm;
   const batteryCapacity = vehicle.batteryCapacity || 40.5;
@@ -217,7 +222,8 @@ export function calculateTripPlan(
   const { reservePercent, reserveReason } = calculateDynamicSafetyReserve(
     conditions.traffic,
     conditions.weather,
-    conditions.road
+    conditions.road,
+    baseReservePercent
   );
   const reserveEnergyKwh = Number((batteryCapacity * (reservePercent / 100)).toFixed(1));
 
@@ -308,7 +314,8 @@ export function calculateDynamicJourneyDecision(
   baseEfficiencyWhPerKm: number = 155,
   trafficCondition: string = 'heavy',
   weatherCondition: string = 'clear',
-  roadCondition: string = 'good'
+  roadCondition: string = 'good',
+  baseReservePercent: number = DEFAULT_SAFETY_RESERVE_PERCENT
 ): DynamicDecisionResult {
   const cap = batteryCapacityKwh || 40.5;
   const soc = Math.max(0, Math.min(100, currentSoc));
@@ -329,7 +336,12 @@ export function calculateDynamicJourneyDecision(
   const realisticRangeKm = Math.round((batteryEnergyKwh * 1000) / adjustedEfficiencyWhPerKm);
 
   // Dynamic Safety Reserve %
-  const { reservePercent, reserveReason } = calculateDynamicSafetyReserve(trafficCondition, weatherCondition, roadCondition);
+  const { reservePercent, reserveReason } = calculateDynamicSafetyReserve(
+    trafficCondition,
+    weatherCondition,
+    roadCondition,
+    baseReservePercent
+  );
 
   // Safe Reachable Range = Realistic Range * (1 - Safety Reserve %)
   const safeReachableRangeKm = Math.round(realisticRangeKm * (1 - reservePercent / 100));

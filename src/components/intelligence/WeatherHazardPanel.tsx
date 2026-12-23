@@ -9,29 +9,51 @@ import {
   Wind,
   Eye,
   Droplets,
-  Route
+  Route,
 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { DataSourceBadge } from '../ui/DataSourceBadge';
 import { PanelStateNotice } from './PanelStateNotice';
 import {
   fetchHazardAnalysis,
   fetchRouteComparison,
   type HazardAnalyzeResponse,
-  type RouteCompareResponse
+  type RouteCompareResponse,
 } from '../../services/intelligenceApi';
-import { storage } from '../../utils/storage';
+import { useAuth } from '../../context/AuthContext';
+import { useLocationContext } from '../../context/LocationContext';
+import type { TripCalculationResult } from '../../types';
 
 export const WeatherHazardPanel: React.FC = () => {
-  const safetyReserve = storage.getSafetyReserve();
-  const [origin] = useState('Salem');
-  const [destination] = useState('Coimbatore');
-  const [temperatureC, setTemperatureC] = useState(32);
+  const { activeVehicle, safetyReserve } = useAuth();
+  const { reading, originPoint } = useLocationContext();
+
+  const activeTrip: TripCalculationResult | null = (() => {
+    try {
+      const raw = localStorage.getItem('zepgo_active_trip');
+      return raw ? (JSON.parse(raw) as TripCalculationResult) : null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const originLabel =
+    activeTrip?.route.origin ||
+    originPoint?.label ||
+    (reading ? `${reading.lat.toFixed(3)}, ${reading.lng.toFixed(3)}` : 'Origin');
+  const destLabel = activeTrip?.route.destination || 'Destination';
+  const activeLat = activeTrip?.route.originCoords?.lat ?? originPoint?.lat ?? reading?.lat;
+  const activeLng = activeTrip?.route.originCoords?.lng ?? originPoint?.lng ?? reading?.lng;
+  const currentSoc = activeTrip?.startingSOC ?? activeVehicle?.soc ?? 75;
+
+  const [isManualSimulation, setIsManualSimulation] = useState(false);
+  const [temperatureC, setTemperatureC] = useState(30);
   const [rainfallMmHr, setRainfallMmHr] = useState(0);
   const [rainDurationHrs, setRainDurationHrs] = useState(1.0);
-  const [humidityPct, setHumidityPct] = useState(62);
-  const [windSpeedKmh, setWindSpeedKmh] = useState(14);
+  const [humidityPct, setHumidityPct] = useState(60);
+  const [windSpeedKmh, setWindSpeedKmh] = useState(12);
   const [visibilityKm, setVisibilityKm] = useState(10);
   const [roadCondition, setRoadCondition] = useState<'good' | 'congested' | 'poor'>('good');
   const [floodReported, setFloodReported] = useState(false);
@@ -42,25 +64,45 @@ export const WeatherHazardPanel: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const performFetch = useCallback(async () => {
+    const useLive = !isManualSimulation && activeLat !== undefined && activeLng !== undefined;
+
+    const hazardReq = useLive
+      ? {
+          origin: originLabel,
+          destination: destLabel,
+          origin_lat: activeLat,
+          origin_lng: activeLng,
+          rain_duration_hours: rainDurationHrs,
+          road_condition: roadCondition,
+          flood_risk_reported: floodReported,
+          base_energy_kwh: activeTrip?.adjustedEnergyRequiredKwh || 18,
+          elevation_gain_m: activeTrip?.route.elevationGainM,
+          elevation_loss_m: activeTrip?.route.elevationLossM,
+          use_live_apis: true,
+        }
+      : {
+          origin: originLabel,
+          destination: destLabel,
+          origin_lat: activeLat,
+          origin_lng: activeLng,
+          temperature_c: temperatureC,
+          rainfall_mm_hr: rainfallMmHr,
+          rain_duration_hours: rainDurationHrs,
+          humidity_percent: humidityPct,
+          wind_speed_kmh: windSpeedKmh,
+          visibility_km: visibilityKm,
+          road_condition: roadCondition,
+          flood_risk_reported: floodReported,
+          base_energy_kwh: activeTrip?.adjustedEnergyRequiredKwh || 18,
+          use_live_apis: false,
+        };
+
     const [hazardRes, compRes] = await Promise.all([
-      fetchHazardAnalysis({
-        origin,
-        destination,
-        temperature_c: temperatureC,
-        rainfall_mm_hr: rainfallMmHr,
-        rain_duration_hours: rainDurationHrs,
-        humidity_percent: humidityPct,
-        wind_speed_kmh: windSpeedKmh,
-        visibility_km: visibilityKm,
-        road_condition: roadCondition,
-        flood_risk_reported: floodReported,
-        base_energy_kwh: 20.8,
-        use_live_apis: true,
-      }),
+      fetchHazardAnalysis(hazardReq),
       fetchRouteComparison({
-        origin,
-        destination,
-        current_soc_percent: 62,
+        origin: originLabel,
+        destination: destLabel,
+        current_soc_percent: currentSoc,
         safety_reserve_percent: safetyReserve,
         rainfall_mm_hr: rainfallMmHr,
         temperature_c: temperatureC,
@@ -72,6 +114,14 @@ export const WeatherHazardPanel: React.FC = () => {
 
     if (hazardRes.isLive && hazardRes.data) {
       setData(hazardRes.data);
+      if (hazardRes.data.data_sources.is_live_weather && !isManualSimulation) {
+        const snap = hazardRes.data.weather_snapshot;
+        setTemperatureC(Math.round(snap.temperature_c));
+        setRainfallMmHr(snap.rainfall_mm_hr);
+        setWindSpeedKmh(Math.round(snap.wind_speed_kmh));
+        setVisibilityKm(snap.visibility_km);
+        if (snap.humidity_percent !== undefined) setHumidityPct(Math.round(snap.humidity_percent));
+      }
       if (compRes.isLive && compRes.data) {
         setRouteComp(compRes.data);
       }
@@ -80,7 +130,26 @@ export const WeatherHazardPanel: React.FC = () => {
       setError(hazardRes.error || 'Could not reach weather & road hazard service');
     }
     setLoading(false);
-  }, [origin, destination, temperatureC, rainfallMmHr, rainDurationHrs, humidityPct, windSpeedKmh, visibilityKm, roadCondition, floodReported, safetyReserve]);
+  }, [
+    isManualSimulation,
+    activeLat,
+    activeLng,
+    originLabel,
+    destLabel,
+    currentSoc,
+    rainDurationHrs,
+    roadCondition,
+    floodReported,
+    temperatureC,
+    rainfallMmHr,
+    humidityPct,
+    windSpeedKmh,
+    visibilityKm,
+    safetyReserve,
+    activeTrip?.adjustedEnergyRequiredKwh,
+    activeTrip?.route.elevationGainM,
+    activeTrip?.route.elevationLossM,
+  ]);
 
   const runHazardCheck = useCallback(async () => {
     setLoading(true);
@@ -93,30 +162,44 @@ export const WeatherHazardPanel: React.FC = () => {
   }, [performFetch]);
 
   return (
-    <Card variant="solid" className="p-6 space-y-5 bg-white border-slate-200">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+    <Card variant="solid" className="p-6 space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[#233653] pb-4">
         <div>
-          <div className="flex items-center gap-2 mb-1">
-            <CloudRain className="w-4 h-4 text-blue-600" />
-            <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider">
+          <div className="flex flex-wrap items-center gap-2 mb-1">
+            <CloudRain className="w-4 h-4 text-[#22D3EE]" />
+            <h3 className="text-sm font-bold text-[#F8FAFC] uppercase tracking-wider">
               Weather & Road Hazard Intelligence
             </h3>
+            <DataSourceBadge
+              category={
+                data?.data_sources.is_live_weather && !isManualSimulation
+                  ? 'live_provider_data'
+                  : 'simulated_fallback_data'
+              }
+              provider={
+                data?.data_sources.is_live_weather && !isManualSimulation
+                  ? 'Open-Meteo Live'
+                  : 'What-If Stress Test'
+              }
+              compact
+            />
           </div>
-          <p className="text-xs text-slate-500">
-            Scores rainfall, fog, crosswinds, extreme temperatures, corridor road risks, and safety-aware route options.
+          <p className="text-xs text-[#94A3B8]">
+            Fetches live Open-Meteo weather when GPS or route coordinates are active; sliders below allow running simulated storm stress tests.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {data && (
             <Badge variant={data.overall_hazard_level === 'LOW' ? 'success' : 'warning'}>
-              Hazard Level: {data.overall_hazard_level}
+              Hazard: {data.overall_hazard_level}
             </Badge>
           )}
           <Button
             variant="secondary"
             size="sm"
             onClick={() => {
+              setIsManualSimulation(true);
               setRainfallMmHr(20);
               setRainDurationHrs(2.0);
               setHumidityPct(92);
@@ -127,23 +210,18 @@ export const WeatherHazardPanel: React.FC = () => {
               setFloodReported(true);
             }}
           >
-            Test Storm Scenario
+            Simulate Storm Test
           </Button>
           <Button
             variant="secondary"
             size="sm"
             onClick={() => {
-              setRainfallMmHr(0);
-              setRainDurationHrs(1.0);
-              setHumidityPct(58);
-              setTemperatureC(30);
-              setWindSpeedKmh(12);
-              setVisibilityKm(10);
+              setIsManualSimulation(false);
               setRoadCondition('good');
               setFloodReported(false);
             }}
           >
-            Reset Clear
+            Sync Live Weather
           </Button>
           <Button
             variant="primary"
@@ -158,58 +236,118 @@ export const WeatherHazardPanel: React.FC = () => {
       </div>
 
       {/* Controls */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 p-4 rounded-2xl bg-[#0D1528] border border-[#233653] text-xs">
         <div className="space-y-1">
-          <div className="flex justify-between font-bold text-slate-700">
+          <div className="flex justify-between font-semibold text-[#F8FAFC]">
             <span>Rainfall</span>
-            <span className="font-mono text-blue-700">{rainfallMmHr} mm/h</span>
+            <span className="font-mono text-[#22D3EE] tabular-nums">{rainfallMmHr} mm/h</span>
           </div>
-          <input type="range" min="0" max="40" step="1" value={rainfallMmHr} onChange={(e) => setRainfallMmHr(Number(e.target.value))} className="w-full accent-blue-600" />
-          <div className="flex justify-between text-[10px] text-slate-500">
+          <input
+            type="range"
+            min="0"
+            max="40"
+            step="1"
+            value={rainfallMmHr}
+            onChange={(e) => {
+              setIsManualSimulation(true);
+              setRainfallMmHr(Number(e.target.value));
+            }}
+            className="w-full accent-[#22D3EE]"
+          />
+          <div className="flex justify-between text-[10px] text-[#94A3B8]">
             <span>Duration</span>
-            <span className="font-mono">{rainDurationHrs}h</span>
+            <span className="font-mono tabular-nums">{rainDurationHrs}h</span>
           </div>
-          <input type="range" min="0.5" max="6" step="0.5" value={rainDurationHrs} onChange={(e) => setRainDurationHrs(Number(e.target.value))} className="w-full accent-blue-500" />
+          <input
+            type="range"
+            min="0.5"
+            max="6"
+            step="0.5"
+            value={rainDurationHrs}
+            onChange={(e) => setRainDurationHrs(Number(e.target.value))}
+            className="w-full accent-[#3B82F6]"
+          />
         </div>
 
         <div className="space-y-1">
-          <div className="flex justify-between font-bold text-slate-700">
+          <div className="flex justify-between font-semibold text-[#F8FAFC]">
             <span>Temperature</span>
-            <span className="font-mono text-amber-700">{temperatureC}°C</span>
+            <span className="font-mono text-[#F59E0B] tabular-nums">{temperatureC}°C</span>
           </div>
-          <input type="range" min="-5" max="48" value={temperatureC} onChange={(e) => setTemperatureC(Number(e.target.value))} className="w-full accent-amber-600" />
+          <input
+            type="range"
+            min="-5"
+            max="48"
+            value={temperatureC}
+            onChange={(e) => {
+              setIsManualSimulation(true);
+              setTemperatureC(Number(e.target.value));
+            }}
+            className="w-full accent-[#F59E0B]"
+          />
         </div>
 
         <div className="space-y-1">
-          <div className="flex justify-between font-bold text-slate-700">
+          <div className="flex justify-between font-semibold text-[#F8FAFC]">
             <span>Humidity</span>
-            <span className="font-mono text-cyan-700">{humidityPct}%</span>
+            <span className="font-mono text-[#22D3EE] tabular-nums">{humidityPct}%</span>
           </div>
-          <input type="range" min="15" max="100" value={humidityPct} onChange={(e) => setHumidityPct(Number(e.target.value))} className="w-full accent-cyan-600" />
+          <input
+            type="range"
+            min="15"
+            max="100"
+            value={humidityPct}
+            onChange={(e) => {
+              setIsManualSimulation(true);
+              setHumidityPct(Number(e.target.value));
+            }}
+            className="w-full accent-[#22D3EE]"
+          />
         </div>
 
         <div className="space-y-1">
-          <div className="flex justify-between font-bold text-slate-700">
+          <div className="flex justify-between font-semibold text-[#F8FAFC]">
             <span>Wind Speed</span>
-            <span className="font-mono">{windSpeedKmh} km/h</span>
+            <span className="font-mono text-[#F8FAFC] tabular-nums">{windSpeedKmh} km/h</span>
           </div>
-          <input type="range" min="0" max="80" value={windSpeedKmh} onChange={(e) => setWindSpeedKmh(Number(e.target.value))} className="w-full accent-slate-600" />
+          <input
+            type="range"
+            min="0"
+            max="80"
+            value={windSpeedKmh}
+            onChange={(e) => {
+              setIsManualSimulation(true);
+              setWindSpeedKmh(Number(e.target.value));
+            }}
+            className="w-full accent-[#3B82F6]"
+          />
         </div>
 
         <div className="space-y-1">
-          <div className="flex justify-between font-bold text-slate-700">
+          <div className="flex justify-between font-semibold text-[#F8FAFC]">
             <span>Visibility</span>
-            <span className="font-mono">{visibilityKm} km</span>
+            <span className="font-mono text-[#22C55E] tabular-nums">{visibilityKm} km</span>
           </div>
-          <input type="range" min="0.2" max="15" step="0.2" value={visibilityKm} onChange={(e) => setVisibilityKm(Number(e.target.value))} className="w-full accent-emerald-600" />
+          <input
+            type="range"
+            min="0.2"
+            max="15"
+            step="0.2"
+            value={visibilityKm}
+            onChange={(e) => {
+              setIsManualSimulation(true);
+              setVisibilityKm(Number(e.target.value));
+            }}
+            className="w-full accent-[#22C55E]"
+          />
         </div>
 
         <div className="space-y-1">
-          <label className="font-bold text-slate-700 block">Road Surface</label>
+          <label className="font-semibold text-[#F8FAFC] block">Road Surface</label>
           <select
             value={roadCondition}
             onChange={(e) => setRoadCondition(e.target.value as 'good' | 'congested' | 'poor')}
-            className="w-full bg-white p-2 rounded-lg border border-slate-200 font-bold text-slate-800"
+            className="w-full bg-[#111D33] p-2 rounded-lg border border-[#233653] font-semibold text-[#F8FAFC] outline-none focus:border-[#3B82F6]"
           >
             <option value="good">Good Asphalt</option>
             <option value="congested">Slow / Wet Traffic</option>
@@ -222,72 +360,78 @@ export const WeatherHazardPanel: React.FC = () => {
 
       {!loading && !error && data && (
         <div className="space-y-4">
-          {/* Data Source, Confidence & Simulation Status */}
-          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="p-3 rounded-xl bg-[#0D1528] border border-[#233653] text-[11px] text-[#94A3B8] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <span className="flex items-start gap-2">
-              <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <Info className="w-4 h-4 text-[#22D3EE] shrink-0 mt-0.5" />
               <span>
                 {data.data_sources.notice}{' '}
-                {data.road_hazard_assessment && (
-                  <strong>
-                    (Confidence: {data.road_hazard_assessment.confidence_percent}% — {data.road_hazard_assessment.confidence_label})
+                {data.data_sources.weather_timestamp && (
+                  <strong className="text-[#F8FAFC]">
+                    (Updated: {new Date(data.data_sources.weather_timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
                   </strong>
                 )}
               </span>
             </span>
-            <Badge variant={data.data_sources.is_live_weather ? 'success' : 'neutral'}>
-              {data.data_sources.is_live_weather ? 'OpenWeather Live' : 'Manual / Baseline Simulation'}
+            <Badge variant={data.data_sources.is_live_weather ? 'success' : 'warning'}>
+              {data.data_sources.is_live_weather ? `Live (${data.data_sources.weather_source})` : 'Simulated Stress Parameters'}
             </Badge>
           </div>
 
-          {/* 4 Key Hazard & Weather KPIs */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-            <div className="p-4 rounded-xl bg-slate-900 text-white space-y-1">
-              <span className="text-[10px] font-bold uppercase text-emerald-400 block">Weather Risk Score</span>
-              <div className="text-2xl font-black font-mono">
-                {data.weather_risk_score ?? 0} <span className="text-xs font-normal text-slate-400">/ 100</span>
+            <div className="p-4 rounded-xl bg-[#172642] border border-[#3B82F6]/40 text-[#F8FAFC] space-y-1">
+              <span className="text-[10px] font-bold uppercase text-[#22D3EE] block">Weather Risk Score</span>
+              <div className="text-2xl font-extrabold font-mono tabular-nums">
+                {data.weather_risk_score ?? 0} <span className="text-xs font-normal text-[#94A3B8]">/ 100</span>
               </div>
-              <span className="text-[11px] text-slate-300 block">
-                Band: <strong>{data.weather_risk_band || data.overall_hazard_level}</strong> • Road Safety: {data.overall_safety_score ?? 100}/100
+              <span className="text-[11px] text-[#94A3B8] block">
+                Band: <strong className="text-[#F8FAFC]">{data.weather_risk_band || data.overall_hazard_level}</strong> • Road Safety:{' '}
+                {data.overall_safety_score ?? 100}/100
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Weather Range Impact</span>
-              <div className="text-2xl font-black text-amber-700 font-mono">
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#233653] space-y-1">
+              <span className="text-[10px] font-bold uppercase text-[#94A3B8] block">Weather Range Impact</span>
+              <div className="text-2xl font-extrabold text-[#F59E0B] font-mono tabular-nums">
                 {data.energy_adjustment.weather_range_impact_percent ? `-${data.energy_adjustment.weather_range_impact_percent}%` : '0%'}
               </div>
-              <span className="text-[11px] text-slate-600 block">
+              <span className="text-[11px] text-[#94A3B8] block">
                 {data.energy_adjustment.weather_energy_multiplier}x energy (+{data.energy_adjustment.energy_increase_percent}% kWh)
               </span>
             </div>
 
-            <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
-              <span className="text-[10px] font-bold uppercase text-slate-500 block">Atmospheric Indicators</span>
-              <div className="text-sm font-black text-slate-900">
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#233653] space-y-1.5">
+              <span className="text-[10px] font-bold uppercase text-[#94A3B8] block">Atmospheric Indicators</span>
+              <div className="text-sm font-bold text-[#F8FAFC] tabular-nums">
                 {data.weather_snapshot.temperature_c}°C • {data.weather_snapshot.rainfall_mm_hr} mm/h
               </div>
-              <div className="flex flex-wrap gap-2 text-[10px] text-slate-600 font-mono">
-                <span className="flex items-center gap-0.5"><Droplets className="w-3 h-3 text-blue-600" /> {data.weather_snapshot.humidity_percent ?? 58}%</span>
-                <span className="flex items-center gap-0.5"><Wind className="w-3 h-3 text-slate-600" /> {data.weather_snapshot.wind_speed_kmh} km/h</span>
-                <span className="flex items-center gap-0.5"><Eye className="w-3 h-3 text-emerald-600" /> {data.weather_snapshot.visibility_km} km</span>
+              <div className="flex flex-wrap gap-2 text-[10px] text-[#94A3B8] font-mono tabular-nums">
+                <span className="flex items-center gap-0.5">
+                  <Droplets className="w-3 h-3 text-[#22D3EE]" /> {data.weather_snapshot.humidity_percent ?? 58}%
+                </span>
+                <span className="flex items-center gap-0.5">
+                  <Wind className="w-3 h-3 text-[#94A3B8]" /> {data.weather_snapshot.wind_speed_kmh} km/h
+                </span>
+                <span className="flex items-center gap-0.5">
+                  <Eye className="w-3 h-3 text-[#22C55E]" /> {data.weather_snapshot.visibility_km} km
+                </span>
               </div>
             </div>
 
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 space-y-1">
-              <span className="text-[10px] font-bold uppercase text-emerald-700 block">Route Hazard Alerts</span>
-              <span className="text-2xl font-black text-emerald-800 font-mono">{data.alerts.length}</span>
-              <span className="text-[11px] text-emerald-700 block">
-                {data.alerts.length === 0 ? 'Clear corridor conditions' : 'Review hazard & safety advisories'}
+            <div className="p-4 rounded-xl bg-[#0D1528] border border-[#22C55E]/35 space-y-1">
+              <span className="text-[10px] font-bold uppercase text-[#22C55E] block">Hazard Alerts</span>
+              <span className="text-2xl font-extrabold text-[#F8FAFC] font-mono tabular-nums">{data.alerts.length}</span>
+              <span className="text-[11px] text-[#94A3B8] block">
+                {data.alerts.length === 0 ? 'Clear conditions' : 'Review advisories below'}
               </span>
             </div>
           </div>
 
-          {/* Alerts */}
           {data.alerts.length === 0 ? (
-            <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2 font-semibold">
-              <ShieldCheck className="w-4 h-4 text-emerald-600" />
-              <span>No heavy rainfall, fog, crosswind, flood, or road hazard alerts detected for {origin} → {destination}.</span>
+            <div className="p-4 rounded-xl bg-[#22C55E]/10 border border-[#22C55E]/35 text-xs text-[#86EFAC] flex items-center gap-2 font-semibold">
+              <ShieldCheck className="w-4 h-4 text-[#22C55E]" />
+              <span>
+                No heavy rainfall, fog, crosswind, or road hazard alerts detected for {originLabel} → {destLabel}.
+              </span>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -295,18 +439,20 @@ export const WeatherHazardPanel: React.FC = () => {
                 <div
                   key={al.type}
                   className={`p-4 rounded-2xl border text-xs space-y-1.5 ${
-                    al.severity === 'HIGH' ? 'bg-rose-50 border-rose-300' : 'bg-amber-50 border-amber-300'
+                    al.severity === 'HIGH'
+                      ? 'bg-[#EF4444]/10 border-[#EF4444]/40'
+                      : 'bg-[#F59E0B]/10 border-[#F59E0B]/40'
                   }`}
                 >
-                  <div className="flex items-center justify-between font-extrabold text-slate-900">
+                  <div className="flex items-center justify-between font-bold text-[#F8FAFC]">
                     <span className="flex items-center gap-1.5">
-                      <AlertTriangle className={`w-4 h-4 ${al.severity === 'HIGH' ? 'text-rose-600' : 'text-amber-600'}`} />
+                      <AlertTriangle className={`w-4 h-4 ${al.severity === 'HIGH' ? 'text-[#EF4444]' : 'text-[#F59E0B]'}`} />
                       <span>{al.title}</span>
                     </span>
-                    <Badge variant="warning">{al.severity}</Badge>
+                    <Badge variant={al.severity === 'HIGH' ? 'error' : 'warning'}>{al.severity}</Badge>
                   </div>
-                  <p className="text-slate-700">{al.message}</p>
-                  <p className="text-[11px] font-semibold text-slate-800 bg-white/80 p-2 rounded-lg border border-slate-200">
+                  <p className="text-[#94A3B8]">{al.message}</p>
+                  <p className="text-[11px] font-semibold text-[#F8FAFC] bg-[#111D33] p-2 rounded-lg border border-[#233653]">
                     Action: {al.recommended_action}
                   </p>
                 </div>
@@ -314,15 +460,14 @@ export const WeatherHazardPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Safer Route Comparison Matrix (Safety vs Shortest vs Energy-Efficient) */}
           {routeComp && routeComp.comparison_matrix.length > 0 && (
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+            <div className="p-4 rounded-2xl bg-[#0D1528] border border-[#233653] space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <Route className="w-4 h-4 text-emerald-600" />
-                  <span>Safety vs Distance vs Energy Route Comparison ({origin} → {destination})</span>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#F8FAFC] flex items-center gap-1.5">
+                  <Route className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Corridor Risk Tradeoff Reference</span>
                 </h4>
-                <span className="text-[10px] font-mono text-slate-500">
+                <span className="text-[10px] font-mono text-[#94A3B8] tabular-nums">
                   Safety Reserve: {routeComp.safety_reserve_percent}%
                 </span>
               </div>
@@ -330,67 +475,41 @@ export const WeatherHazardPanel: React.FC = () => {
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
                 {routeComp.comparison_matrix.map((r) => {
                   const isSafest = r.id === routeComp.safest_route_id;
-                  const isShortest = r.id === routeComp.shortest_route_id;
-                  const isMostEff = r.id === routeComp.most_energy_efficient_route_id;
                   return (
                     <div
                       key={r.id}
-                      className={`p-3.5 rounded-xl border bg-white space-y-2 ${
-                        isSafest ? 'border-emerald-400 shadow-xs' : 'border-slate-200'
+                      className={`p-3.5 rounded-xl border bg-[#111D33] space-y-2 ${
+                        isSafest ? 'border-[#22C55E]/60' : 'border-[#233653]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-1.5 justify-between">
-                        <span className="font-bold text-slate-900 leading-tight">{r.name}</span>
-                        <div className="flex flex-wrap gap-1">
-                          {isSafest && <Badge variant="success">Safest</Badge>}
-                          {isShortest && <Badge variant="info">Shortest</Badge>}
-                          {isMostEff && <Badge variant="neutral">Most Efficient</Badge>}
-                        </div>
+                        <span className="font-bold text-[#F8FAFC] leading-tight">{r.name}</span>
+                        {isSafest && <Badge variant="success">Safest</Badge>}
                       </div>
-
-                      <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
-                        <div className="bg-slate-50 p-2 rounded-lg">
-                          <span className="text-[9px] text-slate-500 block uppercase">Safety Score</span>
-                          <span className="font-black text-emerald-700">{r.safety_score ?? 90}/100 ({r.hazard_level || 'LOW'})</span>
-                        </div>
-                        <div className="bg-slate-50 p-2 rounded-lg">
-                          <span className="text-[9px] text-slate-500 block uppercase">Dist & Time</span>
-                          <span className="font-black text-slate-900">{r.distance_km} km • {r.duration}</span>
-                        </div>
-                      </div>
-
-                      <p className="text-[11px] text-slate-600 leading-snug">{r.safety_rationale || r.tradeoff_explanation}</p>
+                      <p className="text-[11px] text-[#94A3B8] leading-snug">
+                        {r.safety_rationale || r.tradeoff_explanation}
+                      </p>
                     </div>
                   );
                 })}
               </div>
-
-              {routeComp.safer_alternative_recommendation && (
-                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 flex items-start gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <div>
-                    <strong className="block">Safer Route Recommended: {routeComp.safer_alternative_recommendation.recommended_route_name}</strong>
-                    <span className="text-[11px]">{routeComp.safer_alternative_recommendation.reason}</span>
-                  </div>
-                </div>
-              )}
             </div>
           )}
 
-          {/* Alternative Speed & Reserve Suggestion */}
           {data.alternative_route_suggestion && (
-            <div className="p-4 rounded-2xl bg-blue-50 border border-blue-200 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="p-4 rounded-2xl bg-[#172642] border border-[#3B82F6]/40 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="space-y-1">
-                <div className="font-extrabold text-blue-900 flex items-center gap-1.5">
-                  <Navigation className="w-4 h-4 text-blue-600" />
-                  <span>Recommended Safe Corridor Advisory: {data.alternative_route_suggestion.recommended_strategy}</span>
+                <div className="font-bold text-[#F8FAFC] flex items-center gap-1.5">
+                  <Navigation className="w-4 h-4 text-[#22D3EE]" />
+                  <span>Advisory: {data.alternative_route_suggestion.recommended_strategy}</span>
                 </div>
-                <p className="text-blue-800">{data.alternative_route_suggestion.reason}</p>
+                <p className="text-[#94A3B8]">{data.alternative_route_suggestion.reason}</p>
               </div>
-              <div className="shrink-0 bg-white px-3 py-2 rounded-xl border border-blue-200 font-mono text-center">
-                <span className="text-[10px] text-slate-500 block uppercase">Suggested Cap</span>
-                <span className="font-black text-blue-700">
-                  {data.alternative_route_suggestion.suggested_speed_cap_kmh} km/h • {data.alternative_route_suggestion.recommended_safety_reserve_percent}% Reserve
+              <div className="shrink-0 bg-[#0D1528] px-3 py-2 rounded-xl border border-[#233653] font-mono text-center tabular-nums">
+                <span className="text-[10px] text-[#94A3B8] block uppercase">Suggested Cap</span>
+                <span className="font-bold text-[#22D3EE]">
+                  {data.alternative_route_suggestion.suggested_speed_cap_kmh} km/h •{' '}
+                  {data.alternative_route_suggestion.recommended_safety_reserve_percent}% Reserve
                 </span>
               </div>
             </div>

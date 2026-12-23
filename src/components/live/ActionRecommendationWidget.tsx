@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ShieldCheck, ChevronRight, LifeBuoy, Zap } from 'lucide-react';
+import { ShieldCheck, ChevronRight, LifeBuoy, Zap, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Card } from '../ui/Card';
 import { Button } from '../ui/Button';
 import { Badge } from '../ui/Badge';
@@ -18,7 +18,7 @@ export const ActionRecommendationWidget: React.FC<ActionRecommendationWidgetProp
       case 'VIEW_BACKUP_CHARGER':
         return { label: 'View Backup Charger', path: '/backup-charger', icon: ShieldCheck };
       case 'CHARGE_AT_RECOMMENDED_CHARGER':
-        return { label: 'Go to Chargers', path: '/chargers', icon: Zap };
+        return { label: 'Find Nearby Chargers', path: '/chargers', icon: Zap };
       case 'EMERGENCY_ASSISTANCE':
         return { label: 'Emergency Assistance', path: '/assistance', icon: LifeBuoy };
       default:
@@ -29,32 +29,39 @@ export const ActionRecommendationWidget: React.FC<ActionRecommendationWidgetProp
   const action = getActionTarget();
   const Icon = action.icon;
 
+  const isCritical =
+    recommendation.type === 'EMERGENCY_ASSISTANCE' || recommendation.type === 'FIND_SAFER_ROUTE';
+  const isWarning = recommendation.type === 'VIEW_BACKUP_CHARGER' || recommendation.type === 'CHARGE_AT_RECOMMENDED_CHARGER';
+
   return (
     <Card
-      variant="glass"
-      className={`p-5 space-y-3 border transition-all ${
-        recommendation.type === 'EMERGENCY_ASSISTANCE' || recommendation.type === 'FIND_SAFER_ROUTE'
-          ? 'border-rose-500/40 bg-rose-950/15'
-          : recommendation.type === 'VIEW_BACKUP_CHARGER'
-          ? 'border-amber-500/40 bg-amber-950/15'
-          : 'border-emerald-500/30 bg-emerald-950/10'
+      variant="solid"
+      className={`p-5 space-y-3 border ${
+        isCritical
+          ? 'border-[#EF4444]/50 bg-[#EF4444]/10'
+          : isWarning
+            ? 'border-[#F59E0B]/50 bg-[#F59E0B]/10'
+            : 'border-[#22C55E]/40 bg-[#22C55E]/10'
       }`}
     >
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <span className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+      <div className="flex items-center justify-between border-b border-[#233653] pb-2.5">
+        <span className="text-xs font-bold uppercase tracking-wider text-[#94A3B8] flex items-center gap-1.5">
+          <ShieldCheck className="w-4 h-4 text-[#22D3EE]" />
           <span>Action Recommendation Engine</span>
         </span>
         <Badge variant={recommendation.badgeVariant}>{recommendation.type.replace(/_/g, ' ')}</Badge>
       </div>
 
       <div className="space-y-1">
-        <h4 className="text-base font-bold text-white flex items-center gap-2">
-          {recommendation.type === 'NO_ACTION_REQUIRED' ? '🟢' : '⚠️'} {recommendation.title}
+        <h4 className="text-base font-bold text-[#F8FAFC] flex items-center gap-2">
+          {recommendation.type === 'NO_ACTION_REQUIRED' ? (
+            <CheckCircle2 className="w-4 h-4 text-[#22C55E]" />
+          ) : (
+            <AlertTriangle className={`w-4 h-4 ${isCritical ? 'text-[#EF4444]' : 'text-[#F59E0B]'}`} />
+          )}
+          <span>{recommendation.title}</span>
         </h4>
-        <p className="text-xs text-slate-300 leading-relaxed">
-          "{recommendation.description}"
-        </p>
+        <p className="text-xs text-[#94A3B8] leading-relaxed">{recommendation.description}</p>
       </div>
 
       <div className="pt-2">

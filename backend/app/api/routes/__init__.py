@@ -12,6 +12,7 @@ from ...routes import (
     settings,
     sos,
     trip,
+    user_workspace,
     vehicles,
 )
 
@@ -26,6 +27,7 @@ __all__ = [
     "facilities",
     "sos",
     "settings",
+    "user_workspace",
     "battery_health",
     "maintenance",
     "hazards",

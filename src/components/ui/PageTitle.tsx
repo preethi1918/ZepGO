@@ -16,8 +16,8 @@ export const PageTitle: React.FC<PageTitleProps> = ({
   return (
     <Component
       className={cn(
-        'text-2xl sm:text-3xl font-extrabold tracking-tight text-white',
-        gradient && 'bg-gradient-to-r from-white via-slate-100 to-emerald-400 bg-clip-text text-transparent',
+        'text-2xl sm:text-3xl font-extrabold tracking-tight text-[#F8FAFC]',
+        gradient && 'bg-gradient-to-r from-[#F8FAFC] via-[#93C5FD] to-[#22D3EE] bg-clip-text text-transparent',
         className
       )}
       {...props}
@@ -33,7 +33,7 @@ export const PageSubtitle: React.FC<React.HTMLAttributes<HTMLParagraphElement>> 
   ...props
 }) => {
   return (
-    <p className={cn('text-sm text-slate-400 mt-1', className)} {...props}>
+    <p className={cn('text-sm text-[#94A3B8] mt-1', className)} {...props}>
       {children}
     </p>
   );

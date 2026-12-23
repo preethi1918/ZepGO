@@ -10,24 +10,21 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col font-sans selection:bg-emerald-600 selection:text-white">
+    <div className="min-h-screen bg-[#080D1B] text-[#F8FAFC] flex flex-col font-sans selection:bg-[#2563EB] selection:text-white">
       <div className="flex flex-1 min-h-screen relative">
-        {/* Mobile backdrop overlay */}
         {sidebarOpen && (
           <div
             onClick={() => setSidebarOpen(false)}
-            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-30 md:hidden animate-in fade-in duration-200"
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs z-30 md:hidden"
           />
         )}
 
-        {/* Sidebar Component */}
         <Sidebar
           isOpen={sidebarOpen}
           onClose={() => setSidebarOpen(false)}
           className="fixed md:sticky top-0 h-screen"
         />
 
-        {/* Main Content Area */}
         <div className="flex-1 flex flex-col min-w-0">
           <TopHeader
             onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}

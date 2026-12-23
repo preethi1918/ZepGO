@@ -91,3 +91,76 @@ def test_external_providers_graceful_fallback_without_keys(monkeypatch):
     ocm = ExternalProvidersService.fetch_open_charge_map(11.66, 78.14)
     assert ocm["is_live"] is False
     assert ocm["stations"] == []
+
+
+def test_user_workspace_geo_elevation_and_auth_compatibility():
+    main_module._rate_buckets.clear()
+    import uuid
+    email = f"ui-{uuid.uuid4().hex[:8]}@zepgo-ui.in"
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "name": "UI User",
+            "email": email,
+            "password": "password123",
+            "initialVehicle": {
+                "brand": "MG",
+                "model": "ZS EV",
+                "batteryCapacity": 50.3,
+                "efficiency": 156,
+                "soc": 78,
+            },
+        },
+    )
+    assert reg.status_code == 200
+    token = reg.json()["token"]
+    assert isinstance(reg.json()["vehicles"], list)
+    headers = {"Authorization": f"Bearer {token}"}
+
+    me = client.get("/api/auth/me", headers=headers)
+    assert me.status_code == 200
+    assert me.json()["user"]["email"] == email
+
+    prof = client.patch("/api/auth/profile", headers=headers, json={"name": "UI Updated"})
+    assert prof.status_code == 200
+    assert prof.json()["user"]["name"] == "UI Updated"
+
+    vehs = client.get("/api/user/vehicles", headers=headers)
+    assert vehs.status_code == 200
+    assert len(vehs.json()["vehicles"]) > 0
+
+    added = client.post(
+        "/api/user/vehicles",
+        headers=headers,
+        json={"brand": "Kia", "model": "EV6", "batteryCapacity": 77.4, "efficiency": 165, "soc": 80, "status": "Active"},
+    )
+    assert added.status_code == 200
+    assert any(v["model"] == "EV6" and v["status"] == "Active" for v in added.json()["vehicles"])
+
+    trip_res = client.post(
+        "/api/user/trips",
+        headers=headers,
+        json={
+            "origin": "Salem",
+            "destination": "Coimbatore",
+            "distanceKm": 142.0,
+            "travelTime": "2h 15m",
+            "energyConsumedKwh": 21.4,
+            "startingSOC": 75.0,
+            "arrivalSOC": 22.0,
+            "vehicleModel": "Kia EV6",
+        },
+    )
+    assert trip_res.status_code == 200
+    assert any(t["origin"] == "Salem" and t["vehicleModel"] == "Kia EV6" for t in trip_res.json()["trips"])
+
+    elev = client.post(
+        "/api/geo/elevation",
+        json={"points": [{"lat": 11.6643, "lng": 78.1460}, {"lat": 11.0168, "lng": 76.9558}]},
+    )
+    assert elev.status_code == 200
+    assert len(elev.json()["elevations_m"]) == 2
+
+    logout = client.post("/api/auth/logout", headers=headers)
+    assert logout.status_code == 200
+
