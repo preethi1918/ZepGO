@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .core.config import settings
 from .ml.isolation_forest import (
     get_isolation_forest_model,
     get_maintenance_isolation_forest_model,
@@ -33,27 +34,19 @@ from .routes import (
     vehicles,
 )
 
-LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+LOG_LEVEL = settings.log_level
 logging.basicConfig(
     level=getattr(logging, LOG_LEVEL, logging.INFO),
     format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
 )
 logger = logging.getLogger("zepgo.api")
 
-ENV_NAME = os.getenv("ENV", "production" if os.getenv("VERCEL") else "development").lower()
-DEFAULT_CORS = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
-RAW_CORS_ORIGINS = os.getenv("CORS_ORIGINS", DEFAULT_CORS)
-ALLOWED_ORIGINS: List[str] = [o.strip() for o in RAW_CORS_ORIGINS.split(",") if o.strip()]
-for vercel_host_var in ("VERCEL_URL", "VERCEL_BRANCH_URL", "VERCEL_PROJECT_PRODUCTION_URL"):
-    host_val = os.getenv(vercel_host_var, "").strip()
-    if host_val:
-        origin_url = host_val if host_val.startswith("http") else f"https://{host_val}"
-        if origin_url not in ALLOWED_ORIGINS:
-            ALLOWED_ORIGINS.append(origin_url)
+ENV_NAME = settings.env
+ALLOWED_ORIGINS: List[str] = settings.get_allowed_origins()
 IS_WILDCARD_CORS = ALLOWED_ORIGINS == ["*"] or not ALLOWED_ORIGINS
-STORAGE_MODE = "ephemeral_serverless_tmp" if os.getenv("VERCEL") else "local_json_files"
+STORAGE_MODE = "ephemeral_serverless_tmp" if os.getenv("VERCEL") else "sqlite_database"
 
-RATE_LIMIT_RPM = max(0, int(os.getenv("RATE_LIMIT_RPM", "240")))
+RATE_LIMIT_RPM = settings.rate_limit_rpm
 _rate_buckets: Dict[str, Deque[float]] = defaultdict(deque)
 
 app = FastAPI(
