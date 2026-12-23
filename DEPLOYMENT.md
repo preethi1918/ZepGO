@@ -16,13 +16,13 @@ On Linux PyPI builders, standard `xgboost` pulls NVIDIA CUDA/NCCL packages (`~20
 
 ---
 
-## 2. Database & Serverless Persistence Limitations
+## 2. Database, Authentication & Persistence
 
-- The current repository uses bundled JSON files (`backend/app/data/*.json`) and an in-memory demo user dictionary (`backend/app/routes/auth.py`).
+- **Primary Database (`backend/app/database/store.py`)**: Structured **SQLite** relational persistence (`users`, `user_settings`, `vehicles`, `trips`, `journeys`, `sos_tickets`) seeded automatically with demo account (`preethi@zepgo.in` / `password123`) and baseline catalog vehicles/trips.
+- **Authentication (`backend/app/core/security.py`)**: PBKDF2-HMAC-SHA256 salted password hashes, signed HS256 JWT bearer tokens (`/api/auth/register`, `/api/auth/login`, `/api/auth/me`), optional Firebase ID token exchange (`FIREBASE_CREDENTIALS_JSON`), and user-scoped resource ownership enforcement (`HTTP 401/403`).
+- **Optional Cloud Firestore Mirror (`backend/app/database/firestore_adapter.py`)**: When `FIREBASE_PROJECT_ID` and `FIREBASE_CREDENTIALS_JSON` are configured server-side, creates/updates mirror records cleanly to Cloud Firestore.
 - On **read-only serverless hosts** (Vercel Functions) or **ephemeral containers** (Render Free):
-  - Bundled sample vehicles, chargers, routes, and facilities load read-only cleanly from `backend/app/data/`.
-  - Creating custom vehicles (`POST /api/vehicles`) or registering demo users (`POST /api/auth/register`) falls back automatically to `/tmp/zepgo_vehicles.json` + process memory (`storage_mode: "ephemeral_serverless_tmp"`), and will reset on cold starts or redeployments.
-  - Persistent multi-instance storage requires linking a managed free-tier external database (e.g. Neon Postgres or Supabase) when ready.
+  - If `DATABASE_URL` points to a read-only path, SQLite automatically falls back to `/tmp/zepgo.db` (`storage_mode: "ephemeral_serverless_tmp"`), which resets on cold starts unless `FIREBASE_CREDENTIALS_JSON` (Firestore) or an external volume/database is configured.
 
 ---
 
@@ -38,10 +38,11 @@ On Linux PyPI builders, standard `xgboost` pulls NVIDIA CUDA/NCCL packages (`~20
 - `RATE_LIMIT_RPM`: `240` (`0` disables)
 - `CORS_ORIGINS`: Exact comma-separated allowed origins (Vercel deployment URLs are also trusted automatically via `VERCEL_URL` / `VERCEL_PROJECT_PRODUCTION_URL`)
 - `VERCEL_SUPPORT_LARGE_FUNCTIONS` *(optional)*: `1` (raises Vercel Python bundle ceiling up to 5 GB if extra Python libraries are added)
-- `OPENWEATHER_API_KEY` *(optional)*: Server-side OpenWeather key. When unset/placeholder, `/api/hazards/analyze` explicitly reports non-live fallback mode without fabricating live data.
-- `GOOGLE_MAPS_API_KEY` *(optional)*: Server-side Google Maps Directions key.
+- `SECRET_KEY`: Server-side JWT signing secret (override default in production).
+- `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, `ELEVATION_API_KEY`, `OPEN_CHARGE_MAP_API_KEY` *(optional)*: Server-side external API keys. When unset/placeholder, external provider services explicitly report `is_live: false` and use baseline/corridor models without fabricating live data.
+- `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS_JSON` *(optional)*: Server-side Firebase Admin credentials to enable Cloud Firestore write mirroring and Firebase ID token login.
 
-> Never place `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, or any secret key under a `VITE_` prefix, and never commit `.env`.
+> Never place `SECRET_KEY`, `FIREBASE_CREDENTIALS_JSON`, `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, or any secret key under a `VITE_` prefix, and never commit `.env`.
 
 ---
 

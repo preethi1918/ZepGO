@@ -65,40 +65,32 @@ Authenticates a user and returns their profile with saved EVs.
 ```
 
 ### `POST /api/auth/register`
-Registers a new user account.
+Registers a new user account, hashes the password with PBKDF2-HMAC-SHA256, persists to SQLite (and Firestore when configured), and returns a signed JWT (`token_type: "bearer"`). Returns `409 Conflict` if the email already exists.
+
+### `GET /api/auth/me` & `PUT /api/auth/me` *(Protected: `Authorization: Bearer <token>`)*
+Retrieves or updates the authenticated user's profile (`name`, `phone`, `active_vehicle_id`, `preferences`). Never returns `password_hash`. Returns `401 Unauthorized` if the token is missing or invalid.
 
 ---
 
 ## 3. Vehicle Garage (`/api/vehicles`)
 
 ### `GET /api/vehicles`
-Retrieves all configured EV profiles in the system.
-- **Response `200 OK`**: List of vehicle specifications:
-```json
-[
-  {
-    "id": "veh-nexon-ev-max",
-    "brand": "Tata",
-    "model": "Nexon EV Max",
-    "battery_capacity_kwh": 40.5,
-    "efficiency_km_per_kwh": 6.8,
-    "connector_type": "CCS2",
-    "max_charging_speed_kw": 50.0
-  }
-]
-```
+Retrieves shared catalog EV profiles plus custom vehicles belonging to the authenticated user (`Authorization: Bearer <token>`).
 
 ### `GET /api/vehicles/{id}`
-Returns details for a single EV profile by ID.
+Returns details for a single EV profile by ID (`403 Forbidden` for another user's private vehicle).
 
 ### `POST /api/vehicles`
-Adds a new custom vehicle configuration to the user's garage.
+Adds a new custom vehicle configuration bound to the authenticated user (`owner_id`).
+
+### `PUT /api/vehicles/{id}` & `DELETE /api/vehicles/{id}` *(Protected)*
+Updates or deletes a user-owned vehicle (`403 Forbidden` on shared catalog vehicles or another user's vehicles).
 
 ---
 
 ## 4. Range & Energy Prediction (`/api/range`, `/api/energy`)
 
-### `POST /api/range/predict`
+### `POST /api/range/predict` (alias `POST /api/prediction/range`)
 Computes physics-based realistic remaining range adjusted for environmental factors.
 - **Request Body**:
 ```json
@@ -124,7 +116,7 @@ Computes physics-based realistic remaining range adjusted for environmental fact
 }
 ```
 
-### `POST /api/energy/predict`
+### `POST /api/energy/predict` (alias `POST /api/prediction/energy`)
 Predicts trip energy consumption using the trained XGBoost model and checks for anomalies via Isolation Forest.
 - **Request Body**:
 ```json
@@ -160,7 +152,7 @@ Returns all charging hubs along active highway corridors with real-time plug occ
 ### `GET /api/charging-stations/{id}`
 Returns granular telemetry for a specific charging hub.
 
-### `POST /api/charging/recommend`
+### `POST /api/charging/recommend` (alias `POST /api/charging/recommendations`)
 Executes the multi-factor charger ranking algorithm and generates the "Why This Charger?" explainability payload.
 - **Request Body**:
 ```json
@@ -203,10 +195,13 @@ Executes the multi-factor charger ranking algorithm and generates the "Why This 
 
 ---
 
-## 6. Route Planning & Dynamic Recalculation (`/api/trip`)
+## 6. Route Planning, History & Live Journeys (`/api/trips`, `/api/journey`)
 
-### `POST /api/trip/plan`
-Plans the trip, returning the recommended corridor, energy budget, and charging stops.
+### `POST /api/trips/plan` (alias `/api/trip/plan`)
+Plans the trip, persists the planned trip into the authenticated user's database history, and returns primary/alternative routes, energy budget, and charger recommendations.
+
+### `GET /api/trips/history`, `GET /api/trips/{trip_id}`, `DELETE /api/trips/{trip_id}`
+Lists and manages saved trips isolated per authenticated user (`403 Forbidden` on another user's records).
 
 ### `POST /api/route/compare`
 Compares 3 distinct route strategies:
@@ -217,21 +212,27 @@ Compares 3 distinct route strategies:
 ### `POST /api/trip/recalculate`
 Dynamically recalculates the travel plan when conditions change (e.g., sudden traffic jam, storm, charger outage).
 
+### `POST /api/journey/start`, `POST /api/journey/update`, `POST /api/journey/recalculate`, `GET /api/journey/active`
+Starts and updates live telemetry sessions backed by SQLite/Firestore while enforcing the user's configured safety reserve (default `18.0%`).
+
 ---
 
-## 7. Facilities & Emergency SOS (`/api/facilities`, `/api/sos`)
+## 7. Facilities, Settings & Emergency SOS (`/api/facilities`, `/api/user`, `/api/sos`)
 
 ### `GET /api/facilities/nearby?station_id=cs-zeon-salem`
 Returns nearby cafes, restrooms, restaurants, and convenience stores within walking distance.
 
+### `GET /api/user/settings` & `PUT /api/user/settings` *(Protected)*
+Retrieves or persists authenticated driver settings (`safety_reserve_percent`, `route_preference`, `ac_usage_level`, `preferred_connector`, notifications).
+
 ### `POST /api/sos`
-Dispatches roadside assistance for battery exhaustion, flat tyre, breakdown, or accidents without calling emergency services without confirmation.
+Persists an SOS ticket (`sos_tickets` table) and returns roadside assistance dispatch details without placing external calls automatically.
 
 ---
 
 ## 8. Advanced AI Intelligence Endpoints
 
-### `POST /api/battery-health/analyze` & `GET /api/battery-health/summary/{vehicle_id}`
+### `POST /api/battery-health/analyze` & `GET /api/battery-health/summary/{vehicle_id}` (aliases `POST /api/battery/health`, `GET /api/battery/health/{vehicle_id}`)
 Estimates Battery State of Health (SOH), calendar/cycle/fast-charge/thermal degradation breakdown, cycle tracking, temperature impact, and 5-year capacity/range projections. Clearly sets `is_simulated: true` and `data_lineage_notice` when historical BMS readings are absent.
 
 ### `POST /api/regen/analyze`

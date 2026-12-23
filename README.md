@@ -111,15 +111,17 @@ See [ML_DOCUMENTATION.md](ML_DOCUMENTATION.md) for detailed formulas, hyperparam
 ```text
 ┌───────────────────────────────────────────────────────────────────┐
 │                 React 19 + TypeScript Frontend                    │
-│  Home / Plan Trip / Energy & Regen / Risk & Hazards / Analytics   │
+│  Auth / Plan Trip / Live Journey / Garage / Energy / Analytics    │
 └───────────────────────────────┬───────────────────────────────────┘
-                                │ REST JSON (VITE_API_URL)
+                                │ REST JSON + JWT (VITE_API_BASE_URL)
                                 ▼
 ┌───────────────────────────────────────────────────────────────────┐
-│                      FastAPI Backend (:8000)                      │
-│  Routes: auth, vehicles, prediction, charging, risk, trip,        │
-│          facilities, sos, battery_health, maintenance, hazards,   │
-│          driving_behaviour                                        │
+│                 FastAPI Backend (backend/app)                     │
+│  core/: config, JWT/PBKDF2 + Firebase Auth security               │
+│  database/: SQLite relational store + Cloud Firestore adapter     │
+│  api/routes/ & routes/: auth, vehicles, trips, journey, settings, │
+│    prediction, charging, risk, battery_health, maintenance,       │
+│    hazards, driving_behaviour, facilities, sos                    │
 └───────┬──────────────────────────┬────────────────────────┬───────┘
         │                          │                        │
         ▼                          ▼                        ▼
@@ -129,7 +131,7 @@ See [ML_DOCUMENTATION.md](ML_DOCUMENTATION.md) for detailed formulas, hyperparam
 │  - IsoForest  │        │  - Battery Health │    │  - OpenWeather   │
 │  - Maint. IF  │        │  - Maintenance    │    │  - Google Maps   │
 │               │        │  - Hazards & Risk │    │  - Elevation     │
-│               │        │  - Behaviour AI   │    │                  │
+│               │        │  - Journey/Routes │    │  - OpenChargeMap │
 └───────────────┘        └───────────────────┘    └──────────────────┘
 ```
 
@@ -183,11 +185,12 @@ cp .env.example .env
 ```
 
 Key variables in `.env.example`:
-- `VITE_API_URL=http://127.0.0.1:8000` — FastAPI backend URL consumed by the Vite frontend.
+- `VITE_API_BASE_URL` / `VITE_API_URL` — FastAPI backend URL consumed by the Vite frontend (`http://127.0.0.1:8000` locally; leave empty for unified same-origin Vercel deployment).
 - `VITE_DEFAULT_SAFETY_RESERVE=18` — Default minimum battery safety reserve (`18%`).
-- `PORT=8000` / `HOST=0.0.0.0` — Backend server binding.
-- `CORS_ORIGINS` — Allowed frontend origins.
-- `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, `ELEVATION_API_KEY` — Optional live external API keys. When left as placeholders or unset, ZepGO automatically uses documented baseline/manual modes without fabricating live external feeds.
+- `SECRET_KEY`, `JWT_ALGORITHM=HS256`, `ACCESS_TOKEN_EXPIRE_MINUTES=1440` — Server-side JWT signing configuration.
+- `DATABASE_URL=sqlite:///./zepgo.db` — Primary relational store (`zepgo.db` locally or `/tmp/zepgo.db` on read-only serverless).
+- `FIREBASE_PROJECT_ID`, `FIREBASE_CREDENTIALS_JSON` — Optional Cloud Firestore mirror & Firebase ID token verification (server-side only).
+- `OPENWEATHER_API_KEY`, `GOOGLE_MAPS_API_KEY`, `ELEVATION_API_KEY`, `OPEN_CHARGE_MAP_API_KEY` — Optional live external API keys. When left as placeholders or unset, ZepGO automatically uses documented baseline/manual modes without fabricating live external feeds.
 
 ---
 
@@ -225,19 +228,21 @@ docker-compose up --build
 
 | Method & Endpoint | Purpose |
 |---|---|
-| `GET /health`, `GET /` | Service health & ML model status (`xgboost`, `isolation_forest`, `maintenance_isolation_forest`) |
-| `POST /api/auth/login`, `POST /api/auth/register`, `GET /api/auth/me` | Prototype user authentication & profile |
-| `GET /api/vehicles`, `POST /api/vehicles` | EV garage vehicle profiles |
-| `POST /api/range/predict`, `POST /api/energy/predict` | Physics range & XGBoost + regen net energy prediction |
+| `GET /health`, `GET /ready`, `GET /` | Service health, DB readiness & ML model status |
+| `POST /api/auth/login`, `POST /api/auth/register`, `GET/PUT /api/auth/me` | JWT authentication, Firebase exchange & protected user profiles |
+| `GET/POST /api/vehicles`, `GET/PUT/DELETE /api/vehicles/{id}` | DB-persisted user-isolated EV garage vehicles |
+| `POST /api/prediction/range`, `POST /api/prediction/energy` (and `/api/range/predict`, `/api/energy/predict`) | Physics range & XGBoost + regen net energy prediction |
 | `POST /api/regen/analyze` | Regenerative braking downhill & deceleration recovery analysis |
-| `POST /api/trip/plan`, `POST /api/route/compare`, `POST /api/trip/recalculate` | Multi-route planning, comparison, and dynamic recalculation |
-| `GET /api/charging-stations`, `POST /api/charging/recommend` | Station directory & multi-factor charger ranking |
+| `POST /api/trips/plan`, `GET /api/trips/history`, `GET/DELETE /api/trips/{id}`, `POST /api/route/compare` | Persistent trip planning, user history, comparison & recalculation |
+| `POST /api/journey/start`, `POST /api/journey/update`, `POST /api/journey/recalculate`, `GET /api/journey/active` | Live EV journey state persistence & dynamic safety reserve recalculation |
+| `GET /api/charging-stations`, `POST /api/charging/recommendations` | Station directory & multi-factor charger ranking |
 | `POST /api/risk/analyze` | Multi-factor trip & charging risk scoring |
-| `POST /api/battery-health/analyze`, `GET /api/battery-health/summary/{vehicle_id}` | AI Battery SOH, cycle tracking, thermal stress & 5-year forecast |
+| `POST /api/battery/health`, `GET /api/battery/health/{id}` (and `/api/battery-health/...`) | AI Battery SOH, cycle tracking, thermal stress & 5-year forecast |
 | `POST /api/maintenance/diagnose` | Isolation Forest predictive maintenance warnings & inspection actions |
 | `POST /api/hazards/analyze` | Weather & road hazard alerts, energy multiplier & safer route suggestion |
 | `POST /api/driving-behaviour/analyze` | Driving style scoring & personalized range adjustment |
-| `GET /api/facilities/nearby`, `POST /api/sos` | Nearby charging amenities & emergency SOS dispatch |
+| `GET/PUT /api/user/settings` | User preferences & persisted 18% safety reserve profile |
+| `GET /api/facilities/nearby`, `POST /api/sos` | Nearby charging amenities & DB-persisted emergency SOS tickets |
 
 Full request/response payloads are documented in [API_DOCUMENTATION.md](API_DOCUMENTATION.md).
 
