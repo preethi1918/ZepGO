@@ -2,9 +2,13 @@ import json
 import os
 import tempfile
 import uuid
-from typing import List, Optional
-from fastapi import APIRouter, HTTPException
-from ..models.vehicle import Vehicle, VehicleCreate
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from ..core.security import get_current_user, get_optional_current_user
+from ..database.store import db
+from ..models.vehicle import Vehicle, VehicleCreate, VehicleUpdate
 
 router = APIRouter(prefix="/api/vehicles", tags=["Vehicles"])
 
@@ -12,40 +16,13 @@ DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 VEHICLES_FILE = os.path.join(DATA_DIR, "vehicles.json")
 TMP_VEHICLES_FILE = os.path.join(tempfile.gettempdir(), "zepgo_vehicles.json")
 
-_memory_vehicles_cache: Optional[List[dict]] = None
-
-
-def _read_seed_vehicles() -> List[dict]:
-    if not os.path.exists(VEHICLES_FILE):
-        return []
-    with open(VEHICLES_FILE, "r", encoding="utf-8") as f:
-        return json.load(f)
-
 
 def load_vehicles_from_file() -> List[dict]:
-    global _memory_vehicles_cache
-    if os.path.exists(TMP_VEHICLES_FILE):
-        try:
-            with open(TMP_VEHICLES_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                _memory_vehicles_cache = data
-                return list(data)
-        except OSError:
-            pass
-    if _memory_vehicles_cache is not None:
-        return list(_memory_vehicles_cache)
-    seed = _read_seed_vehicles()
-    _memory_vehicles_cache = list(seed)
-    return seed
+    return db.list_vehicles()
 
 
 def save_vehicles_to_file(vehicles: List[dict]) -> str:
-    """
-    Persists vehicle profiles to local JSON when writable; falls back cleanly
-    to OS temp storage (/tmp) + process memory on read-only serverless hosts.
-    """
-    global _memory_vehicles_cache
-    _memory_vehicles_cache = list(vehicles)
+    """Compatibility helper preserved for serverless filesystem fallback validation."""
     try:
         with open(VEHICLES_FILE, "w", encoding="utf-8") as f:
             json.dump(vehicles, f, indent=2)
@@ -60,26 +37,67 @@ def save_vehicles_to_file(vehicles: List[dict]) -> str:
 
 
 @router.get("", response_model=List[Vehicle])
-def get_vehicles():
-    return load_vehicles_from_file()
+def get_vehicles(current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user)):
+    user_id = current_user["sub"] if current_user else None
+    return db.list_vehicles(user_id=user_id)
 
 
 @router.get("/{vehicle_id}", response_model=Vehicle)
-def get_vehicle_by_id(vehicle_id: str):
-    vehicles = load_vehicles_from_file()
-    for v in vehicles:
-        if v["id"] == vehicle_id:
-            return v
-    raise HTTPException(status_code=404, detail="Vehicle not found")
+def get_vehicle_by_id(
+    vehicle_id: str,
+    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user),
+):
+    veh = db.get_vehicle_raw(vehicle_id)
+    if not veh:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    owner = veh.get("owner_id")
+    if owner not in (None, "anon"):
+        if not current_user or current_user["sub"] != owner:
+            raise HTTPException(status_code=403, detail="Not authorized to access another user's vehicle.")
+    return veh
 
 
 @router.post("", response_model=Vehicle, status_code=201)
-def add_vehicle(payload: VehicleCreate):
-    vehicles = load_vehicles_from_file()
-    new_id = f"v-{uuid.uuid4().hex[:6]}"
+def add_vehicle(
+    payload: VehicleCreate,
+    current_user: Optional[Dict[str, Any]] = Depends(get_optional_current_user),
+):
+    owner_id = current_user["sub"] if current_user else "anon"
     new_vehicle = payload.model_dump()
-    new_vehicle["id"] = new_id
-    new_vehicle["is_default"] = False
-    vehicles.append(new_vehicle)
-    save_vehicles_to_file(vehicles)
-    return new_vehicle
+    new_vehicle["id"] = f"v-{uuid.uuid4().hex[:6]}"
+    return db.create_vehicle(new_vehicle, owner_id=owner_id)
+
+
+@router.put("/{vehicle_id}", response_model=Vehicle)
+def update_vehicle(
+    vehicle_id: str,
+    payload: VehicleUpdate,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    existing = db.get_vehicle_raw(vehicle_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    owner = existing.get("owner_id")
+    if owner is None:
+        raise HTTPException(status_code=403, detail="Cannot modify shared default catalog vehicle.")
+    if owner != current_user["sub"]:
+        raise HTTPException(status_code=403, detail="Not authorized to update another user's vehicle.")
+    updated = db.update_vehicle(vehicle_id, payload.model_dump(exclude_none=True))
+    return updated
+
+
+@router.delete("/{vehicle_id}")
+def delete_vehicle(
+    vehicle_id: str,
+    current_user: Dict[str, Any] = Depends(get_current_user),
+):
+    existing = db.get_vehicle_raw(vehicle_id)
+    if not existing:
+        raise HTTPException(status_code=404, detail="Vehicle not found")
+    owner = existing.get("owner_id")
+    if owner is None:
+        raise HTTPException(status_code=403, detail="Cannot delete shared default catalog vehicle.")
+    if owner != current_user["sub"]:
+        raise HTTPException(status_code=403, detail="Not authorized to delete another user's vehicle.")
+    db.delete_vehicle(vehicle_id)
+    return {"status": "deleted", "vehicle_id": vehicle_id}
