@@ -26,9 +26,11 @@ from .routes import (
     driving_behaviour,
     facilities,
     hazards,
+    journey,
     maintenance,
     prediction,
     risk,
+    settings as settings_route,
     sos,
     trip,
     vehicles,
@@ -163,6 +165,8 @@ app.include_router(battery_health.router)
 app.include_router(maintenance.router)
 app.include_router(hazards.router)
 app.include_router(driving_behaviour.router)
+app.include_router(journey.router)
+app.include_router(settings_route.router)
 
 # Static frontend mount if dist exists
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
